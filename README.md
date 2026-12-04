@@ -55,6 +55,26 @@ Contraseña de todas las cuentas: `Natara2026*`. La consola de Samanat (superadm
 | sebastian@elfogon.co | Mesero · El Fogón | Igual que Camila, pero con el permiso *Cobrar las mesas* |
 | jhon@minimercado.co | Domiciliario · Don Pacho | Solo ve *Mis domicilios*: los pedidos que le asignan, marca Salió y Entregado |
 | mateo@elfogon.co | Domiciliario · El Fogón | Igual que Jhon, para el restaurante |
+| rosa@laaguja.co | Dueña · Telas y Costura La Aguja | Plan Premium para un almacén de telas: se vende por metros y hay vendedores que mandan pedidos a la caja |
+| luisa@laaguja.co | Cajera · La Aguja | Ve *Pedidos por cobrar* arriba en la caja: abre el pedido, verifica y cobra |
+| paola@laaguja.co | Vendedora · La Aguja | Solo ve *Tomar pedido*: arma el pedido (telas en metros) y lo manda a la caja |
+| jenny@laaguja.co | Vendedora · La Aguja | Igual que Paola |
+
+### Pedidos de vendedores (complemento de $15.000/mes, incluido en Premium y Restaurante)
+
+Para negocios con varios vendedores que hoy anotan en papelitos (almacenes de telas, ferreterías, repuestos): el vendedor arma el pedido en su celular, lo manda a la caja y el cajero solo verifica y cobra.
+
+- **Vendedor(a):** empleado con ese puesto. Solo ve *Tomar pedido* y la guía. Al enviar le sale el número (P-12) para decírselo al cliente; en *Mis pedidos de hoy* ve si ya pagaron y puede cambiar o anular los que siguen esperando.
+- **Caja:** *Pedidos por cobrar* sale arriba con número, cliente, vendedor y total. Al tocarlo pasa a la venta (se puede ajustar), y se cobra como siempre. Si otra caja ya lo tiene abierto, pregunta antes. *Devolver* lo regresa a la lista y *Anular* lo cierra.
+- La venta queda a nombre de quien cobra (`seller`, como exigen las reglas) y del vendedor (`vend`, `pnum`, `pcust`). El recibo dice *Vendió* y *Cobró*, y *Estadísticas → Ventas por vendedor* le cuenta la venta al vendedor.
+- Mientras un pedido espera, sus productos quedan apartados (como en las mesas): no se vende dos veces lo mismo. El inventario se descuenta al cobrar.
+- Datos: `tenants/{tid}/pedidos/{id}` con `num, at, by, cust, items, total, st (abierto, caja, pagado, anulado), open`. En vivo solo se escuchan los de hoy, y solo si el negocio tiene el módulo; los abiertos de días anteriores se leen una vez al entrar.
+- **Reglas:** cualquier usuario del negocio crea pedidos a su nombre; la caja los mueve mientras siguen abiertos; nadie cambia quién lo hizo ni su número; un pedido cerrado ya no se toca y solo el dueño los borra.
+- **Interruptor:** el dueño lo enciende o apaga en *Mi negocio* (arranca encendido).
+
+### Venta por metros, kilos y libras
+
+Un producto para vender puede ser por *Unidad, Metro, Yarda, Kilo, Libra o Litro* (campo *Se vende por*). Por metro (o kilo…) la caja y los pedidos aceptan decimales: al tocarlo pregunta cuántos metros (1,5 = metro y medio) y los botones − y + cambian de medio en medio. El recibo dice `2,5 m × Lino natural`, y el inventario y el kardex llevan el stock en metros. Al cargar desde Excel, la columna *unidad* acepta `m`, `metro` o `metros`.
 
 ### Domicilios (módulo de $10.000/mes, incluido en Premium y Restaurante)
 
@@ -70,7 +90,7 @@ Contraseña de todas las cuentas: `Natara2026*`. La consola de Samanat (superadm
 |---|---|---|---|
 | Básico | $59.900 | $599.000 | Inventario, Caja y ventas |
 | Pro | $109.900 | $1.099.000 | + Ingresos y egresos, Estadísticas, Empleados |
-| Premium | $159.900 | $1.599.000 | **Todo para tiendas:** + Fiados y clientes, Proveedores, Recetas y combos, Puntos y fidelización y Lector de código de barras |
+| Premium | $159.900 | $1.599.000 | **Todo para tiendas:** + Fiados y clientes, Proveedores, Recetas y combos, Domicilios, Pedidos de vendedores, Puntos y fidelización y Lector de código de barras |
 | Restaurante | $179.900 | $1.799.000 | **Todo lo de Premium + Mesas y meseros** |
 
 El plan Premium se llamaba *Total* (en el código su id sigue siendo `total`, para no tocar a los clientes que ya lo tienen). Premium ya no incluye Mesas; los negocios que lo tenían antes la pierden sola (campo `v2` del negocio) a menos que Samanat se la active aparte. Premium + Mesas suelto saldría a $189.800, así que el plan Restaurante ($179.900) es lo que conviene ofrecerle a un restaurante; *Mi plan* se lo sugiere al dueño.
@@ -90,6 +110,8 @@ Los complementos se suman a cualquier plan. Premium incluye todos los módulos m
 | Proveedores | $19.900 |
 | Mesas y meseros (restaurantes y cafeterías) | $29.900 |
 | Recetas y combos (complemento) | $10.000 |
+| Domicilios (complemento) | $10.000 |
+| Pedidos de vendedores (complemento) | $15.000 |
 | Lector de código de barras: cámara o USB (complemento, no se promociona) | $14.900 |
 | Puntos y fidelización (complemento) | $5.000 |
 
@@ -157,6 +179,9 @@ Sección nueva del menú, solo para el dueño (*Cuenta → Mi negocio*).
   - *Caja por categorías:* sin costo y en cualquier plan; el dueño la enciende solo. Si nunca la ha tocado, vale lo que Samanat dejó en la consola.
   - *Puntos y fidelización:* si está en su plan (arranca apagado).
   - *Lector de código de barras:* si lo tiene; apagado, la caja busca solo por nombre.
+  - *Domicilios:* si lo tiene (arranca encendido); apagado, la caja no ofrece domicilio y el menú Domicilios se esconde. Los domicilios guardados no se borran.
+  - *Pedidos de vendedores:* si lo tiene (arranca encendido); apagado, los vendedores no pueden mandar pedidos y la caja no muestra la lista.
+  - Solo el dueño los cambia: las reglas solo le dejan escribir en `settings` a él.
 - No hay que cambiar las reglas de Firebase: el dueño ya podía escribir en `settings`.
 
 ## Imprimir recibos

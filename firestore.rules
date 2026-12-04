@@ -6,6 +6,7 @@ rules_version = '2';
 // - Un negocio suspendido puede ver sus datos, pero no puede modificarlos.
 // - Los cajeros solo escriben lo que sus permisos permiten.
 // - Los meseros son empleados (role 'cajero') con puesto 'mesero': la app solo les muestra las mesas.
+// - Los vendedores (puesto 'vendedor') solo arman pedidos que la caja verifica y cobra.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -72,6 +73,24 @@ service cloud.firestore {
             && changed().hasOnly(['closedAt', 'closedBy', 'counted', 'expected', 'diff'])
             && request.resource.data.closedBy == request.auth.uid);
     }
+    // Pedidos de vendedores: cualquier usuario del negocio crea pedidos a su nombre, y la caja los mueve
+    // mientras siguen abiertos (esperando → en caja → pagado o anulado). Nadie cambia quién hizo el pedido,
+    // un pedido cerrado ya no se toca y solo el dueño los borra.
+    function pedidoCreate(tid, coll) {
+      return coll == 'pedidos' && hasMod(tid, 'pedidos')
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.st == 'abierto' && request.resource.data.open == true
+        && request.resource.data.items is list && request.resource.data.items.size() <= 200;
+    }
+    function pedidoUpdate(tid, coll) {
+      return coll == 'pedidos' && hasMod(tid, 'pedidos')
+        && resource.data.open == true
+        && request.resource.data.by == resource.data.by
+        && request.resource.data.num == resource.data.num
+        && request.resource.data.at == resource.data.at
+        && request.resource.data.st in ['abierto', 'caja', 'pagado', 'anulado']
+        && request.resource.data.items is list && request.resource.data.items.size() <= 200;
+    }
     function canWrite(tid, coll) {
       return isOwnerOf(tid)
         || (coll in ['members', 'pmoves'] && hasMod(tid, 'fidelizacion'))
@@ -90,7 +109,7 @@ service cloud.firestore {
     // si estas reglas están publicadas lo deja pedir; con reglas viejas sale "sin permiso".
     // Cada vez que cambien las reglas, cambia la fecha aquí y en diagnostico/index.html (RULES_VER).
     match /rulesver/{v} {
-      allow get: if v == '2026-11-21';
+      allow get: if v == '2026-12-04';
     }
 
     // Configuración general: precios, contacto, EmailJS
@@ -124,7 +143,7 @@ service cloud.firestore {
         allow read: if isAdmin() || inTenant(tid);
         allow create: if isAdmin()
           || (inTenant(tid) && tenantActive(tid) && request.resource.data.tid == tid
-              && (canWrite(tid, coll) || canCreateLog(coll) || isRecipe(coll, request.resource.data))
+              && (canWrite(tid, coll) || canCreateLog(coll) || isRecipe(coll, request.resource.data) || pedidoCreate(tid, coll))
               // una venta siempre queda a nombre de quien la registra
               && (coll != 'sales' || request.resource.data.seller == request.auth.uid));
         allow update: if isAdmin()
@@ -132,6 +151,7 @@ service cloud.firestore {
               // nadie puede cambiar quién hizo una venta
               && (coll != 'sales' || request.resource.data.seller == resource.data.seller)
               && (canWrite(tid, coll)
+                  || pedidoUpdate(tid, coll)
                   || (canCreateLog(coll) && empUpdateLog(tid, coll))
                   || (isRecipe(coll, request.resource.data) && isRecipe(coll, resource.data))
                   || (coll == 'products' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock']))));
@@ -158,7 +178,7 @@ service cloud.firestore {
         && d.at is int && d.at > request.time.toMillis() - 300000 && d.at < request.time.toMillis() + 300000
         && ((d.type == 'renovacion' && id == 'pend_' + d.tid)
             || (d.type == 'modulo' && id == 'mod_' + d.tid + '_' + d.mod
-                && d.mod in ['inventario','caja','finanzas','estadisticas','empleados','fiados','proveedores','mesas','recetas','lector','fidelizacion','implementacion']));
+                && d.mod in ['inventario','caja','finanzas','estadisticas','empleados','fiados','proveedores','mesas','recetas','domicilios','pedidos','lector','fidelizacion','implementacion']));
     }
 
     // Pagos con llave Bre-B: renovaciones (pend_<negocio>) y compras desde la demo
