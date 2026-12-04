@@ -21,7 +21,7 @@ El kardex necesita un índice compuesto, definido en [`firestore.indexes.json`](
 
 ### Reglas: qué puede hacer cada quien (actualizado el 5 de noviembre de 2026)
 
-**Hay que volver a pegar [`firestore.rules`](firestore.rules) en Firebase → Firestore → Reglas → Publicar.**
+**Las reglas ([`firestore.rules`](firestore.rules)) y los índices se publican solos en Firebase** con la acción `.github/workflows/publicar-reglas.yml` cada vez que cambian en `main` (usa el secreto `FIREBASE_SERVICE_ACCOUNT`). Si la acción falla, se pueden pegar a mano en Firebase → Firestore → Reglas → Publicar.
 
 **Versión de las reglas:** el diagnóstico (`/diagnostico/`, punto 7) dice si las reglas publicadas en Firebase son las más recientes. Cada vez que se cambien las reglas, hay que cambiar la fecha en `match /rulesver` de `firestore.rules` y en `RULES_VER` de `diagnostico/index.html` (`tools/check.py` revisa que coincidan).
 

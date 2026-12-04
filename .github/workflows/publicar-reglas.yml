@@ -1,0 +1,41 @@
+name: Publicar reglas de Firebase
+# Publica firestore.rules y firestore.indexes.json en Firebase (proyecto natara-96555)
+# solo cuando cambian esos archivos en main. Usa el secreto FIREBASE_SERVICE_ACCOUNT.
+on:
+  push:
+    branches: [main]
+    paths:
+      - firestore.rules
+      - firestore.indexes.json
+      - firebase.json
+      - .github/workflows/publicar-reglas.yml
+  workflow_dispatch:
+concurrency:
+  group: publicar-reglas
+  cancel-in-progress: false
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Revisar que exista la llave
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$SA" ]; then
+            echo "::error::Falta el secreto FIREBASE_SERVICE_ACCOUNT en GitHub (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          python3 -c "import json,sys;d=json.load(open(sys.argv[1]));assert d.get('type')=='service_account';print('Llave de', d.get('project_id'))" "$RUNNER_TEMP/sa.json"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Publicar reglas e índices
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+        run: npx --yes firebase-tools@latest deploy --only firestore:rules,firestore:indexes --project natara-96555 --non-interactive
+      - name: Borrar la llave temporal
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sa.json"
