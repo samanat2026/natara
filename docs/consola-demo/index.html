@@ -521,6 +521,7 @@ details.hint summary{cursor:pointer}
 .ped-strip.quiet{display:flex;align-items:center;gap:8px;padding:10px 12px;background:transparent;border-style:dashed}
 .ped-list{display:flex;gap:10px;overflow-x:auto;padding-bottom:4px;scroll-snap-type:x proximity}
 .ped-card{flex:0 0 200px;scroll-snap-align:start;display:flex;flex-direction:column;gap:4px;text-align:left;padding:10px 12px;border:1px solid var(--line);border-left:4px solid var(--warn,#c98a12);border-radius:10px;background:var(--surface);cursor:pointer;color:inherit;font:inherit}
+@media (max-width:560px){.ped-tip{display:none}}
 .ped-card .pn{font-size:16px}.ped-card .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ped-card.on{border-color:var(--accent);border-left-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft,rgba(15,107,87,.15))}
 .ped-card.busy{opacity:.7;border-left-color:var(--ink-3)}
@@ -1916,7 +1917,7 @@ function pedReset(){cart=[];pos={...pos,ped:null,pedEdit:null,pcust:'',last:null
 function pedStrip(){
  if(!pedOn()||pos.tab)return '';const L=pedOpen().sort((a,b)=>a.at-b.at);
  if(!L.length)return S.users.some(x=>x.tid===tenant().id&&x.active&&isVend(x))?`<div class="ped-strip quiet">${ic('clip',15)} <span class="muted small">Aquí te llegan los pedidos de tus vendedores para verificar y cobrar.</span></div>`:'';
- return `<div class="ped-strip" id="ped-strip"><div class="spread" style="margin-bottom:8px"><b class="row" style="gap:6px">${ic('clip',16)} Pedidos por cobrar <span class="pill warn">${L.length}</span></b><span class="muted small">Toca uno para verificarlo y cobrar</span></div>
+ return `<div class="ped-strip" id="ped-strip"><div class="spread" style="margin-bottom:8px"><b class="row" style="gap:6px">${ic('clip',16)} Pedidos por cobrar <span class="pill warn">${L.length}</span></b><span class="muted small ped-tip">Toca uno para verificarlo y cobrar</span></div>
   <div class="ped-list">${L.map(x=>`<button class="ped-card ${pos.ped===x.id?'on':''} ${x.st==='caja'&&pos.ped!==x.id?'busy':''}" data-a="ped-take" data-id="${x.id}" aria-pressed="${pos.ped===x.id}"><span class="spread"><b class="mono pn">${pedNo(x)}</b><span class="muted small">${x.at<sod(Date.now())?fshort(x.at):ftime(x.at)}</span></span><span class="small nm">${esc(x.cust||'Cliente sin nombre')}</span><span class="muted small">${esc(userName(x.by))} · ${x.items.length} producto${x.items.length===1?'':'s'}</span><span class="spread"><b class="num">${money(x.total)}</b>${x.st==='caja'?`<span class="pill ac">${pos.ped===x.id?'Lo tienes tú':'En caja · '+esc(userName(x.caja).split(' ')[0])}</span>`:''}</span></button>`).join('')}</div></div>`;
 }
 function pedHead(){const x=pos.ped&&S.pedidos.find(y=>y.id===pos.ped);if(!x)return '';
