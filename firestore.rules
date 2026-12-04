@@ -74,7 +74,7 @@ service cloud.firestore {
             && request.resource.data.closedBy == request.auth.uid);
     }
     // Pedidos de vendedores: cualquier usuario del negocio crea pedidos a su nombre, y la caja los mueve
-    // mientras siguen abiertos (esperando → en caja → pagado o anulado). Nadie cambia quién hizo el pedido,
+    // mientras siguen abiertos (esperando → en caja → pagado, anulado o devuelto al vendedor para corregir). Nadie cambia quién hizo el pedido,
     // un pedido cerrado ya no se toca y solo el dueño los borra.
     function pedidoCreate(tid, coll) {
       return coll == 'pedidos' && hasMod(tid, 'pedidos')
@@ -88,7 +88,7 @@ service cloud.firestore {
         && request.resource.data.by == resource.data.by
         && request.resource.data.num == resource.data.num
         && request.resource.data.at == resource.data.at
-        && request.resource.data.st in ['abierto', 'caja', 'pagado', 'anulado']
+        && request.resource.data.st in ['abierto', 'caja', 'devuelto', 'pagado', 'anulado']
         && request.resource.data.items is list && request.resource.data.items.size() <= 200;
     }
     function canWrite(tid, coll) {
@@ -109,7 +109,7 @@ service cloud.firestore {
     // si estas reglas están publicadas lo deja pedir; con reglas viejas sale "sin permiso".
     // Cada vez que cambien las reglas, cambia la fecha aquí y en diagnostico/index.html (RULES_VER).
     match /rulesver/{v} {
-      allow get: if v == '2026-12-04';
+      allow get: if v == '2026-12-04b';
     }
 
     // Configuración general: precios, contacto, EmailJS

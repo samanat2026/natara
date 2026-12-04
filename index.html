@@ -528,6 +528,9 @@ details.hint summary{cursor:pointer}
 .ped-mine{margin-top:18px;border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:8px}
 .ped-mine h3{margin:0;font-size:14px}
 .ped-row{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+.ped-back{display:flex;gap:10px;align-items:center;padding:10px 12px;margin:0 0 12px;border-radius:12px;border:1px solid var(--bad,#b3261e);background:rgba(179,38,30,.07)}
+.ped-mot{display:flex;gap:6px;align-items:flex-start;font-size:13px;color:var(--bad,#b3261e)}
+.ped-mots{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
 .ped-ok{display:flex;flex-direction:column;align-items:center;gap:4px;padding:14px;border-radius:14px;background:var(--surface-2)}
 .ped-ok b{font-size:44px;line-height:1.1;letter-spacing:.02em}
 .qty.frac input{width:64px}.qty .u{font-size:12px;color:var(--ink-3);align-self:center;margin:0 2px 0 -2px}
@@ -1906,11 +1909,13 @@ function viewCaja(){
    st: 'abierto' (esperando) · 'caja' (un cajero lo tiene abierto) · 'pagado' · 'anulado'
    El pedido no descuenta inventario: lo aparta (como las mesas) hasta que se paga o se anula.
    ========================================================= */
-const PED_ST={abierto:'Esperando en caja',caja:'En caja',pagado:'Pagado',anulado:'Anulado'};
-const PED_PILL={abierto:'warn',caja:'ac',pagado:'good',anulado:'bad'};
+const PED_ST={abierto:'Esperando en caja',caja:'En caja',devuelto:'Devuelto por la caja',pagado:'Pagado',anulado:'Anulado'};
+const PED_PILL={abierto:'warn',caja:'ac',devuelto:'bad',pagado:'good',anulado:'bad'};
+const PED_MOT=['El cliente quiere cambiar algo','Falta un producto o no hay suficiente','Cantidad o precio por corregir','El cliente no se lo llevó por ahora'];
 const pedNo=x=>'P-'+(x.num||'?');
+// Por cobrar en caja: esperando o abiertos en una caja. Los devueltos vuelven al vendedor, pero sus productos siguen apartados.
 const pedOpen=()=>T('pedidos').filter(x=>x.open&&(x.st==='abierto'||x.st==='caja'));
-const pedHeld=(pid,except)=>sum(pedOpen().filter(x=>x.id!==except),x=>sum(x.items.filter(i=>i.pid===pid),i=>i.qty));
+const pedHeld=(pid,except)=>sum(T('pedidos').filter(x=>x.open&&(x.st==='abierto'||x.st==='caja'||x.st==='devuelto')).filter(x=>x.id!==except),x=>sum(x.items.filter(i=>i.pid===pid),i=>i.qty));
 function pedNextNum(){const d=sod(Date.now());return 1+Math.max(0,...T('pedidos').filter(x=>x.at>=d).map(x=>x.num||0))}
 function pedReset(){cart=[];pos={...pos,ped:null,pedEdit:null,pcust:'',last:null}}
 function pedStrip(){
@@ -1920,7 +1925,7 @@ function pedStrip(){
   <div class="ped-list">${L.map(x=>`<button class="ped-card ${pos.ped===x.id?'on':''} ${x.st==='caja'&&pos.ped!==x.id?'busy':''}" data-a="ped-take" data-id="${x.id}" aria-pressed="${pos.ped===x.id}"><span class="spread"><b class="mono pn">${pedNo(x)}</b><span class="muted small">${x.at<sod(Date.now())?fshort(x.at):ftime(x.at)}</span></span><span class="small nm">${esc(x.cust||'Cliente sin nombre')}</span><span class="muted small">${esc(userName(x.by))} · ${x.items.length} producto${x.items.length===1?'':'s'}</span><span class="spread"><b class="num">${money(x.total)}</b>${x.st==='caja'?`<span class="pill ac">${pos.ped===x.id?'Lo tienes tú':'En caja · '+esc(userName(x.caja).split(' ')[0])}</span>`:''}</span></button>`).join('')}</div></div>`;
 }
 function pedHead(){const x=pos.ped&&S.pedidos.find(y=>y.id===pos.ped);if(!x)return '';
- return `<div class="ped-head"><div class="grow"><b class="row" style="gap:6px">${ic('clip',15)} Pedido ${pedNo(x)}</b><div class="small">De ${esc(userName(x.by))}${x.cust?` · ${esc(x.cust)}`:''}</div><div class="muted small">Verifica con el cliente los productos y las cantidades, y cobra.</div></div><div class="row" style="gap:6px"><button class="btn sm" data-a="ped-release">Devolver</button><button class="btn sm danger" data-a="ped-void" data-id="${x.id}">Anular</button></div></div>`}
+ return `<div class="ped-head"><div class="grow"><b class="row" style="gap:6px">${ic('clip',15)} Pedido ${pedNo(x)}</b><div class="small">De ${esc(userName(x.by))}${x.cust?` · ${esc(x.cust)}`:''}</div><div class="muted small">Verifica con el cliente los productos y las cantidades, y cobra.</div></div><div class="row" style="gap:6px"><button class="btn sm" data-a="ped-back" data-id="${x.id}">Devolver al vendedor</button><button class="btn sm danger" data-a="ped-void" data-id="${x.id}">Anular</button></div></div>`}
 function pedTake(id){const x=S.pedidos.find(y=>y.id===id);if(!x||!x.open||x.st==='pagado'||x.st==='anulado'){toast('Ese pedido ya no está por cobrar','bad');return}
  if(pos.tab)return;if(pos.ped===id)return;
  if(cart.length&&!pos.ped){toast('Primero cobra o vacía la venta que tienes en la caja','bad');return}
@@ -1934,7 +1939,8 @@ function pedSend(){
  {const short=cart.map(i=>({i,p:S.products.find(x=>x.id===i.pid)})).find(({i,p})=>p&&i.qty>sellable(p,null)+1e-6);if(short){noStock(short.p,sellable(short.p,null));return}}
  const t=tenant(),u=me();const items=cart.map(i=>({...i}));const total=cartTotal();const cust=(pos.pcust||'').trim().slice(0,60);
  let x=pos.pedEdit&&S.pedidos.find(y=>y.id===pos.pedEdit);
- if(x){if(x.st!=='abierto'){toast(x.st==='caja'?'La caja ya está cobrando ese pedido: ya no se puede cambiar':'Ese pedido ya no se puede cambiar','bad');pedReset();render();return}Object.assign(x,{items,total,cust,ed:Date.now()})}
+ if(x){if(x.st!=='abierto'&&x.st!=='devuelto'){toast(x.st==='caja'?'La caja ya está cobrando ese pedido: ya no se puede cambiar':'Ese pedido ya no se puede cambiar','bad');pedReset();render();return}
+  Object.assign(x,{items,total,cust,ed:Date.now(),st:'abierto'});delete x.mot;delete x.devBy;delete x.devAt}
  else{x={id:uid(),tid:t.id,num:pedNextNum(),at:Date.now(),by:u.id,cust,items,total,st:'abierto',open:true,dev:DEV};S.pedidos.push(x)}
  const edit=!!pos.pedEdit;save();pedReset();render();
  openModal(edit?'Pedido actualizado':'Pedido enviado a la caja',`<div class="ped-ok"><span class="muted small">Número del pedido</span><b class="mono">${pedNo(x)}</b><span>${money(x.total)}${x.cust?' · '+esc(x.cust):''}</span></div><p style="margin:12px 0 0;text-align:center">Dile al cliente que pase a la caja con el pedido <b>${pedNo(x)}</b>.</p>`,`<button class="btn primary" data-a="close-modal">Tomar otro pedido</button>`);
@@ -1942,16 +1948,17 @@ function pedSend(){
 function vendPanel(){
  const total=cartTotal();const ed=pos.pedEdit&&S.pedidos.find(y=>y.id===pos.pedEdit);const d0=sod(Date.now());
  const mine=T('pedidos').filter(x=>x.by===me().id&&(x.at>=d0||x.open)).sort((a,b)=>b.at-a.at);
- return `<h2>${ed?'Cambiar pedido '+pedNo(ed):'Pedido nuevo'} <span class="sub">${cart.length} producto${cart.length===1?'':'s'}</span></h2>
+ const back=mine.filter(x=>x.st==='devuelto'&&x.id!==pos.pedEdit);
+ return `${back.map(x=>`<div class="ped-back">${ic('alert',16)}<div class="grow"><b>La caja te devolvió el pedido ${pedNo(x)}</b>${x.cust?` · ${esc(x.cust)}`:''}<div class="small">${esc(x.mot||'Sin motivo')}</div></div><button class="btn sm primary" data-a="ped-edit" data-id="${x.id}">Corregir</button></div>`).join('')}<h2>${ed?(ed.st==='devuelto'?'Corregir pedido ':'Cambiar pedido ')+pedNo(ed):'Pedido nuevo'} <span class="sub">${cart.length} producto${cart.length===1?'':'s'}</span></h2>
   ${cart.length?cartItems():`<div class="empty">${ic('clip',30)}Busca un producto o tócalo en la lista para agregarlo al pedido.</div>`}
   <div class="total-row"><span class="muted">Total</span><span class="big">${money(total)}</span></div>
   <div class="stack" style="margin-top:14px">
    ${field('Cliente <span class="muted">(opcional)</span>',`<input class="input" id="ped-cust" value="${esc(pos.pcust||'')}" data-i="ped-cust" maxlength="60" autocomplete="off" placeholder="Ej: Señora Marleny">`)}
    <div class="seller-line"><div class="avatar" style="width:28px;height:28px;font-size:11px">${initials(me().name)}</div><span>Vende <b>${esc(me().name)}</b></span><span class="muted small" style="margin-left:auto">${ic('lock',13)} queda a tu nombre</span></div>
-   <button class="btn primary big" data-a="ped-send" ${cart.length?'':'disabled'}>${ic('clip',18)} ${ed?'Guardar cambios':'Enviar a la caja'} · ${money(total)}</button>
+   <button class="btn primary big" data-a="ped-send" ${cart.length?'':'disabled'}>${ic('clip',18)} ${ed?(ed.st==='devuelto'?'Enviar de nuevo a la caja':'Guardar cambios'):'Enviar a la caja'} · ${money(total)}</button>
    ${cart.length||ed?`<button class="btn ghost sm" data-a="ped-new" style="align-self:center">${ed?'Cancelar los cambios':'Vaciar pedido'}</button>`:''}
   </div>
-  <div class="ped-mine"><h3>Mis pedidos de hoy</h3>${mine.length?mine.map(x=>`<div class="ped-row"><div class="spread"><b class="mono">${pedNo(x)}</b><span class="pill ${PED_PILL[x.st]||''}">${PED_ST[x.st]||''}</span></div><div class="muted small">${esc(x.cust||'Cliente sin nombre')} · ${x.at<d0?fshort(x.at):ftime(x.at)} · ${x.items.length} producto${x.items.length===1?'':'s'}</div><div class="spread"><b class="num">${money(x.total)}</b>${x.st==='abierto'?`<span class="row" style="gap:6px"><button class="btn sm" data-a="ped-edit" data-id="${x.id}">Cambiar</button><button class="btn sm danger" data-a="ped-void" data-id="${x.id}">Anular</button></span>`:''}</div></div>`).join(''):`<p class="muted small" style="margin:0">Aún no has mandado pedidos hoy.</p>`}</div>`;
+  <div class="ped-mine"><h3>Mis pedidos de hoy</h3>${mine.length?mine.map(x=>`<div class="ped-row"><div class="spread"><b class="mono">${pedNo(x)}</b><span class="pill ${PED_PILL[x.st]||''}">${PED_ST[x.st]||''}</span></div><div class="muted small">${esc(x.cust||'Cliente sin nombre')} · ${x.at<d0?fshort(x.at):ftime(x.at)} · ${x.items.length} producto${x.items.length===1?'':'s'}</div><div class="spread"><b class="num">${money(x.total)}</b>${x.st==='abierto'||x.st==='devuelto'?`<span class="row" style="gap:6px"><button class="btn sm ${x.st==='devuelto'?'primary':''}" data-a="ped-edit" data-id="${x.id}">${x.st==='devuelto'?'Corregir':'Cambiar'}</button><button class="btn sm danger" data-a="ped-void" data-id="${x.id}">Anular</button></span>`:''}</div>${x.st==='devuelto'?`<div class="ped-mot">${ic('alert',14)} <span><b>${esc(userName(x.devBy))}</b> lo devolvió: ${esc(x.mot||'sin motivo')}</span></div>`:''}</div>`).join(''):`<p class="muted small" style="margin:0">Aún no has mandado pedidos hoy.</p>`}</div>`;
 }
 // Después de leer un producto con el lector: escribe cuántos y Enter. Si en vez de eso se lee otro código, sigue con ese.
 function posQBar(){const it=pos.last&&cart.find(i=>i.pid===pos.last);if(!it)return '';const fr=isFrac(it.unit);
@@ -2648,12 +2655,13 @@ function guideSections(){
   'Si se vende por metros (o por kilos), escribe cuántos: <b>1,5</b> es metro y medio. También puedes usar <b>−</b> y <b>+</b>, que cambian de medio en medio.',
   'Revisa el pedido (en el celular, toca <b>Ver pedido</b> abajo) y, si quieres, escribe el nombre del cliente.',
   'Toca <b>Enviar a la caja</b>. Te sale un número, por ejemplo <b>P-12</b>: díselo al cliente para que pague en la caja.',
-  'En <b>Mis pedidos de hoy</b> ves cuáles ya pagaron. Mientras sigan esperando los puedes cambiar o anular.']});return S_}
+  'En <b>Mis pedidos de hoy</b> ves cuáles ya pagaron. Mientras sigan esperando los puedes cambiar o anular.',
+  'Si la caja te devuelve un pedido, te sale arriba en rojo con el motivo: toca <b>Corregir</b>, arréglalo y toca <b>Enviar de nuevo a la caja</b>.']});return S_}
  if(pedOn()&&!isMesero(u)&&(own||m('caja'))){S_.push({id:'pedidos',icon:'clip',title:'Cobrar pedidos de vendedores',go:'caja',steps:[
   'Los pedidos que mandan tus vendedores salen arriba en la <b>Caja</b>, en <b>Pedidos por cobrar</b>, con su número (P-12), el cliente y el total.',
   'Cuando el cliente llegue, toca su pedido: pasa a la venta. Verifica con él los productos y las cantidades; si algo cambió, lo ajustas ahí mismo.',
   'Cobra como siempre. El recibo dice quién vendió y quién cobró, y la venta le cuenta al vendedor en Estadísticas.',
-  'Si el cliente no lo lleva, toca <b>Anular</b>. Si lo abriste por error, toca <b>Devolver</b> y vuelve a la lista.',
+  'Si hay que corregir algo, toca <b>Devolver al vendedor</b> y escribe el motivo: el pedido le llega a su celular para que lo arregle y lo mande otra vez. Si lo abriste por error, ahí mismo puedes dejarlo en la lista. Si el cliente no lo lleva, toca <b>Anular</b>.',
   'Mientras un pedido espera, sus productos quedan apartados: no se venden dos veces.']})}
  if(m('domicilios')&&!isDomi(u))S_.push({id:'domicilios',icon:'moto',title:'Domicilios',go:'domicilios',steps:[
   'En la <b>Caja</b>, arriba del pago, toca <b>Domicilio</b>. Escribe el teléfono: si el cliente ya pidió antes, el nombre y la dirección se llenan solos.',
@@ -3275,10 +3283,21 @@ document.addEventListener('click',e=>{
   'neg-ped':()=>{const on=!pedOn();setOpt('pedidos',on);toast(on?'Pedidos de vendedores encendidos':'Pedidos de vendedores apagados')},
   'ped-take':()=>{const x=S.pedidos.find(y=>y.id===id);if(x&&x.st==='caja'&&x.caja&&x.caja!==me().id&&pos.ped!==id)return openModal('Este pedido ya está en caja',`<p style="margin:0"><b>${esc(userName(x.caja))}</b> abrió el pedido <b>${pedNo(x)}</b> en su caja. ¿Lo cobras tú?</p>`,`<button class="btn" data-a="close-modal">No</button><button class="btn primary" data-a="ped-take-ok" data-id="${id}">Sí, lo cobro yo</button>`);pedTake(id)},
   'ped-take-ok':()=>{closeModal();pedTake(id)},
-  'ped-release':()=>pedRelease(),
+  'ped-release':()=>{closeModal();pedRelease()},
+  'ped-back':()=>{const x=S.pedidos.find(y=>y.id===id);if(!x||!x.open)return;pos.pmot='';
+   openModal('Devolver al vendedor',`<p style="margin:0 0 10px">El pedido <b>${pedNo(x)}</b> vuelve al celular de <b>${esc(userName(x.by))}</b> para que lo corrija y lo mande otra vez. Mientras tanto sale de la caja.</p>
+    <div class="ped-mots">${PED_MOT.map(m=>`<button class="btn sm" data-a="ped-mot" data-v="${esc(m)}">${esc(m)}</button>`).join('')}</div>
+    ${field('Motivo',`<input class="input" id="ped-mot" maxlength="120" autocomplete="off" placeholder="Ej: el cliente quiere 3 metros, no 2">`)}
+    <button class="btn ghost sm" data-a="ped-release" style="margin-top:8px">Lo abrí por error: dejarlo en la lista de la caja</button>`,
+    `<button class="btn" data-a="close-modal">Cancelar</button><button class="btn primary" data-a="ped-back-ok" data-id="${id}">Devolver al vendedor</button>`);
+   setTimeout(()=>$('#ped-mot')?.focus(),50)},
+  'ped-mot':()=>{const i=$('#ped-mot');if(i){i.value=el.dataset.v;i.focus()}},
+  'ped-back-ok':()=>{const x=S.pedidos.find(y=>y.id===id);const mot=($('#ped-mot')?.value||'').trim().slice(0,120);closeModal();if(!x||!x.open||x.st==='pagado'||x.st==='anulado')return;
+   Object.assign(x,{st:'devuelto',mot,devBy:me().id,devAt:Date.now()});delete x.caja;delete x.cajaAt;
+   if(pos.ped===id){cart=[];pos.ped=null;pos.last=null}save();render();toast(`Pedido ${pedNo(x)} devuelto a ${userName(x.by).split(' ')[0]}`)},
   'ped-send':()=>pedSend(),
   'ped-new':()=>{pedReset();refreshPOS();const b=$('#pos-qbar');if(b)b.innerHTML=''},
-  'ped-edit':()=>{const x=S.pedidos.find(y=>y.id===id);if(!x||x.st!=='abierto')return toast('Ese pedido ya no se puede cambiar','bad');if(cart.length&&pos.pedEdit!==id)return toast('Primero envía o vacía el pedido que estás armando','bad');cart=x.items.map(i=>({...i}));pos.pedEdit=id;pos.pcust=x.cust||'';refreshPOS();$('#cart-panel')?.scrollIntoView({behavior:'smooth',block:'start'})},
+  'ped-edit':()=>{const x=S.pedidos.find(y=>y.id===id);if(!x||(x.st!=='abierto'&&x.st!=='devuelto'))return toast('Ese pedido ya no se puede cambiar','bad');if(cart.length&&pos.pedEdit!==id)return toast('Primero envía o vacía el pedido que estás armando','bad');cart=x.items.map(i=>({...i}));pos.pedEdit=id;pos.pcust=x.cust||'';refreshPOS();$('#cart-panel')?.scrollIntoView({behavior:'smooth',block:'start'})},
   'ped-void':()=>{const x=S.pedidos.find(y=>y.id===id);if(!x||!x.open)return;openModal('Anular pedido',`<p style="margin:0">¿Anular el pedido <b>${pedNo(x)}</b>${x.cust?' de '+esc(x.cust):''} por ${money(x.total)}? Los productos quedan otra vez disponibles para vender.</p>`,`<button class="btn" data-a="close-modal">No</button><button class="btn danger" data-a="ped-void-ok" data-id="${id}">Sí, anular</button>`)},
   'ped-void-ok':()=>{const x=S.pedidos.find(y=>y.id===id);closeModal();if(!x||!x.open)return;Object.assign(x,{st:'anulado',open:false,voidBy:me().id,voidAt:Date.now()});if(pos.ped===id){cart=[];pos.ped=null}if(pos.pedEdit===id)pedReset();save();render();toast(`Pedido ${pedNo(x)} anulado`)},
   'neg-lector':()=>{const on=!lectorOn();setOpt('lector',on);toast(on?'Lector encendido: ya puedes escanear en la caja':'Lector apagado: la caja busca solo por nombre')},
