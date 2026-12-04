@@ -1,5 +1,6 @@
 name: Publicar reglas de Firebase
 # Publica firestore.rules y firestore.indexes.json en Firebase (proyecto natara-96555)
+# Requiere en IAM: Consumidor de Service Usage y Administrador de Firebase para la cuenta firebase-adminsdk.
 # solo cuando cambian esos archivos en main. Usa el secreto FIREBASE_SERVICE_ACCOUNT.
 on:
   push:
