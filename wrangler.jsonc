@@ -1,9 +1,14 @@
-// Publicación en Cloudflare (Workers con archivos estáticos).
+// Publicación en Cloudflare (Worker con archivos estáticos).
 // Cada push a main publica la carpeta docs/ (la genera tools/build.py) en https://natara.com.co/
+// y el servidor de pagos con Wompi (worker/index.js) en https://natara.com.co/api/…
 {
   "name": "natara-app",
+  "main": "worker/index.js",
   "compatibility_date": "2026-11-01",
   "assets": {
-    "directory": "./docs"
-  }
+    "directory": "./docs",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "observability": { "enabled": true }
 }

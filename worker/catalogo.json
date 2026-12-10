@@ -1,0 +1,159 @@
+{
+ "mods": [
+  {
+   "id": "inventario",
+   "name": "Inventario",
+   "price": 29900,
+   "food": false,
+   "addon": false
+  },
+  {
+   "id": "caja",
+   "name": "Caja y ventas",
+   "price": 29900,
+   "food": false,
+   "addon": false
+  },
+  {
+   "id": "finanzas",
+   "name": "Ingresos y egresos",
+   "price": 24900,
+   "food": false,
+   "addon": false
+  },
+  {
+   "id": "estadisticas",
+   "name": "Estadísticas",
+   "price": 24900,
+   "food": false,
+   "addon": false
+  },
+  {
+   "id": "empleados",
+   "name": "Empleados",
+   "price": 19900,
+   "food": false,
+   "addon": false
+  },
+  {
+   "id": "fiados",
+   "name": "Fiados y clientes",
+   "price": 22900,
+   "food": false,
+   "addon": false
+  },
+  {
+   "id": "proveedores",
+   "name": "Proveedores",
+   "price": 19900,
+   "food": false,
+   "addon": false
+  },
+  {
+   "id": "mesas",
+   "name": "Mesas y meseros",
+   "price": 29900,
+   "food": true,
+   "addon": false
+  },
+  {
+   "id": "recetas",
+   "name": "Recetas y combos",
+   "price": 10000,
+   "food": false,
+   "addon": true
+  },
+  {
+   "id": "domicilios",
+   "name": "Domicilios",
+   "price": 10000,
+   "food": false,
+   "addon": true
+  },
+  {
+   "id": "pedidos",
+   "name": "Pedidos de vendedores",
+   "price": 15000,
+   "food": false,
+   "addon": true
+  },
+  {
+   "id": "lector",
+   "name": "Lector de código de barras",
+   "price": 14900,
+   "food": false,
+   "addon": true
+  },
+  {
+   "id": "fidelizacion",
+   "name": "Puntos y fidelización",
+   "price": 5000,
+   "food": false,
+   "addon": true
+  }
+ ],
+ "plans": [
+  {
+   "id": "basico",
+   "name": "Básico",
+   "price": 59900,
+   "mods": [
+    "inventario",
+    "caja"
+   ]
+  },
+  {
+   "id": "pro",
+   "name": "Pro",
+   "price": 109900,
+   "mods": [
+    "inventario",
+    "caja",
+    "finanzas",
+    "estadisticas",
+    "empleados"
+   ]
+  },
+  {
+   "id": "total",
+   "name": "Premium",
+   "price": 159900,
+   "mods": [
+    "inventario",
+    "caja",
+    "finanzas",
+    "estadisticas",
+    "empleados",
+    "fiados",
+    "proveedores",
+    "recetas",
+    "domicilios",
+    "pedidos",
+    "lector",
+    "fidelizacion"
+   ]
+  },
+  {
+   "id": "restaurante",
+   "name": "Restaurante",
+   "price": 179900,
+   "mods": [
+    "inventario",
+    "caja",
+    "finanzas",
+    "estadisticas",
+    "empleados",
+    "fiados",
+    "proveedores",
+    "mesas",
+    "recetas",
+    "domicilios",
+    "pedidos",
+    "lector",
+    "fidelizacion"
+   ]
+  }
+ ],
+ "setup": 180000,
+ "annual": 10
+}

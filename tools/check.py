@@ -23,9 +23,19 @@ dv=re.search(r"const RULES_VER='([^']+)'",(R/'diagnostico/index.html').read_text
 if not rv or not dv or rv.group(1)!=dv.group(1):
     bad += 1
     print('La versión de las reglas no coincide entre firestore.rules y diagnostico/index.html (RULES_VER).')
+# el servidor de pagos cobra el año como 10 meses, igual que la app
+if 'const ANNUAL_MONTHS=10;' not in (R/'index.html').read_text(encoding='utf-8'):
+    bad += 1
+    print('ANNUAL_MONTHS cambió en index.html: actualiza "annual" en tools/build.py (catálogo del servidor de pagos).')
+# el servidor de pagos (worker/index.js) debe ser JavaScript válido
+w = subprocess.run(['node', '--check', str(R/'worker/index.js')], capture_output=True, text=True)
+if w.returncode:
+    bad += 1
+    print('worker/index.js tiene un error:\n' + w.stderr[:400])
 # las copias generadas deben coincidir con lo que produce build.py
+
 subprocess.run([sys.executable, str(R / 'tools/build.py')], check=True, capture_output=True)
-diff = subprocess.run(['git', 'diff', '--name-only', '--', 'demo', 'consola-demo', 'docs'], cwd=R, capture_output=True, text=True).stdout.strip()
+diff = subprocess.run(['git', 'diff', '--name-only', '--', 'demo', 'consola-demo', 'docs', 'worker/catalogo.json'], cwd=R, capture_output=True, text=True).stdout.strip()
 if diff:
     bad += 1
     print('Las copias no estaban al día con index.html. Corre python3 tools/build.py y vuelve a subir:\n' + diff)

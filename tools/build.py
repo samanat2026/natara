@@ -49,4 +49,13 @@ cons = must(cons, MODE, '<script>window.NATARA_DEMO_ADMIN=true;</script>\n')
 (R/'consola-demo/index.html').write_text(cons, encoding='utf-8')
 for p in ['index.html','demo/index.html','consola-demo/index.html','diagnostico/index.html']:
     shutil.copyfile(R/p, R/'docs'/p)
-print('Listo: demo, consola-demo y docs/ regenerados.')
+# Catálogo de precios para el servidor de pagos (worker/): sale de MODS, PLANS y SETUP_FEE de la app,
+# para que lo que cobra Wompi sea siempre lo mismo que muestra la app.
+import json, subprocess
+m0 = src.index('const MODS=['); m1 = src.index('// Premium y Restaurante siempre tienen todos sus módulos', m0)
+f0 = src.index('const SETUP_FEE='); f1 = src.index(';', f0)
+js = src[m0:m1] + src[f0:f1] + ';\nconsole.log(JSON.stringify({mods:MODS.map(m=>({id:m.id,name:m.name,price:m.price,food:!!m.food,addon:!!m.addon})),plans:PLANS.map(p=>({id:p.id,name:p.name,price:p.price,mods:p.mods})),setup:SETUP_FEE,annual:10}))'
+out = subprocess.run(['node', '-e', js], capture_output=True, text=True)
+if out.returncode: sys.exit('No pude leer el catálogo: ' + out.stderr[:300])
+(R/'worker/catalogo.json').write_text(json.dumps(json.loads(out.stdout), ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+print('Listo: demo, consola-demo, docs/ y worker/catalogo.json regenerados.')

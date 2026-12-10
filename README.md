@@ -72,6 +72,20 @@ Para negocios con varios vendedores que hoy anotan en papelitos (almacenes de te
 - **Reglas:** cualquier usuario del negocio crea pedidos a su nombre; la caja los mueve mientras siguen abiertos; nadie cambia quién lo hizo ni su número; un pedido cerrado ya no se toca y solo el dueño los borra.
 - **Interruptor:** el dueño lo enciende o apaga en *Mi negocio* (arranca encendido).
 
+### Pagos con Wompi (junto a la llave Bre-B)
+
+Los clientes pueden pagar la **cuota** (1 o 12 meses), un **módulo** o la **implementación** desde su cuenta real, y un negocio nuevo puede **contratar desde la demo**, con tarjeta, PSE, Nequi o botón Bancolombia. Cuando Wompi aprueba el pago, se activa solo: no hay que aprobar nada en la consola. La llave Bre-B sigue disponible debajo.
+
+- **Servidor:** `worker/index.js` corre en el mismo Worker de Cloudflare que publica la app (`wrangler.jsonc`: las rutas `/api/*` van al servidor, lo demás a `docs/`).
+  - `POST /api/wompi/iniciar`: verifica la sesión (solo el dueño paga cuota o módulos), **calcula el valor en el servidor** con `worker/catalogo.json` (lo genera `tools/build.py` desde `MODS`/`PLANS`) y los cambios de precio de la consola, crea el pedido `orders/wom_…` y devuelve el enlace de Wompi con la firma de integridad.
+  - `POST /api/wompi/evento`: el aviso de Wompi. Valida la firma con el secreto de eventos; si el pago quedó aprobado y el valor cuadra exacto, activa todo en una sola escritura: extiende la cuenta, agrega el módulo o crea el negocio nuevo (usuario en Firebase Auth, negocio, pago y mensaje de bienvenida).
+  - `GET /api/wompi/estado`: al volver de Wompi la app pregunta cómo quedó; si el aviso aún no llegó, consulta la transacción en Wompi y la procesa. Aviso y regreso pueden llegar a la vez: el pedido se reserva antes de activar, así que nada se activa dos veces.
+  - Negocio nuevo: la contraseña temporal queda en `wompi_priv/{pedido}` (las reglas no dejan leerla desde la app) y se muestra una sola vez al navegador que hizo la compra (con un código que solo él tiene). También se le envía por correo con EmailJS.
+  - Si algo no cuadra (otro valor, el correo ya tenía cuenta, un error al guardar), el pedido pasa a *Pagos por confirmar* con la nota de qué revisar.
+- **Encenderlo:** en Cloudflare → Workers → `natara-app` → *Settings* → *Variables and Secrets*, agregar como **Secret**: `WOMPI_PUBLIC_KEY`, `WOMPI_INTEGRITY`, `WOMPI_EVENTS` y `FB_SA` (el JSON de la cuenta de servicio). Sin los cuatro, Wompi queda apagado y la app solo muestra Bre-B. Con una llave `pub_test_…` funciona en modo de pruebas (no cobra dinero real).
+- **URL de eventos en Wompi:** `https://natara.com.co/api/wompi/evento` (una para pruebas y otra para producción, en *Desarrolladores*).
+- **Consola:** los pagos con Wompi salen en el historial como *Wompi · activado solo*.
+
 ### Venta por metros, kilos y libras
 
 Un producto para vender puede ser por *Unidad, Metro, Yarda, Kilo, Libra o Litro* (campo *Se vende por*). Por metro (o kilo…) la caja y los pedidos aceptan decimales: al tocarlo pregunta cuántos metros (1,5 = metro y medio) y los botones − y + cambian de medio en medio. El recibo dice `2,5 m × Lino natural`, y el inventario y el kardex llevan el stock en metros. Al cargar desde Excel, la columna *unidad* acepta `m`, `metro` o `metros`.

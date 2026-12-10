@@ -531,6 +531,8 @@ details.hint summary{cursor:pointer}
 .ped-back{display:flex;gap:10px;align-items:center;padding:10px 12px;margin:0 0 12px;border-radius:12px;border:1px solid var(--bad,#b3261e);background:rgba(179,38,30,.07)}
 .ped-mot{display:flex;gap:6px;align-items:flex-start;font-size:13px;color:var(--bad,#b3261e)}
 .ped-mots{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.wompi-box{display:flex;flex-direction:column;gap:6px;align-items:stretch;margin:0 0 4px}
+.or-sep{display:flex;align-items:center;gap:10px;color:var(--ink-3);font-size:13px;margin:6px 0}.or-sep::before,.or-sep::after{content:'';flex:1;border-top:1px solid var(--line)}
 .ped-ok{display:flex;flex-direction:column;align-items:center;gap:4px;padding:14px;border-radius:14px;background:var(--surface-2)}
 .ped-ok b{font-size:44px;line-height:1.1;letter-spacing:.02em}
 .qty.frac input{width:64px}.qty .u{font-size:12px;color:var(--ink-3);align-self:center;margin:0 2px 0 -2px}
@@ -2551,18 +2553,67 @@ function breBox(amount,ref){const pi=payInfo();return `${pi.qr?`<div class="pay-
   <div class="pay-row"><span>Referencia</span><b class="mono">${esc(ref)}</b><button type="button" class="btn sm" data-a="copy" data-v="${esc(ref)}">${ic('copy',14)} Copiar</button></div>
  </div>
  <ol class="guide-steps" style="margin:0"><li>Abre la app de tu banco o billetera (Nequi, Bancolombia, Daviplata…) y elige <b>enviar con llave Bre-B</b>${pi.qr?' o escanea el código QR':''}.</li><li>Pega la llave <b class="mono">${esc(pi.llave)}</b>, revisa que salga <b>${esc(pi.titular)}</b> y envía <b>${money(amount)}</b>.</li><li>En la descripción o mensaje escribe la referencia <b class="mono">${esc(ref)}</b>.</li><li>Vuelve aquí y toca <b>Ya pagué</b>.</li></ol>`}
+/* ---------- Pagos con Wompi ----------
+   El servidor (worker/index.js) calcula el valor, crea el pedido y firma el pago; aquí solo se pide el enlace y se va a Wompi.
+   Cuando Wompi aprueba, el servidor activa la cuota, el módulo o el negocio nuevo sin que Samanat tenga que aprobar. */
+let WOMPI={on:false,test:false};
+function wompiLoad(){if(location.protocol!=='https:')return;fetch('/api/wompi/config',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(j=>{if(j&&typeof j.on==='boolean')WOMPI=j}).catch(()=>{})}
+// En la demo solo se puede contratar (negocio nuevo); las cuotas y módulos se pagan desde la cuenta real
+const wompiOn=kind=>WOMPI.on&&(kind==='nuevo'?MODE==='demo'&&!DEMO_ADMIN:REAL);
+const wompiBtn=(kind,a,amount)=>wompiOn(kind)?`<div class="wompi-box"><button type="button" class="btn primary big" data-a="${a}">${ic('wallet',18)} Pagar ${money(amount)} con Wompi</button><span class="muted small">Tarjeta débito o crédito, PSE, Nequi o botón Bancolombia. ${kind==='nuevo'?'Tu cuenta se crea apenas se apruebe el pago.':'Se activa solo apenas se apruebe el pago.'}${WOMPI.test?' <b>Modo de pruebas: no se cobra dinero real.</b>':''}</span></div><div class="or-sep"><span>o paga con la llave Bre-B</span></div>`:'';
+async function wompiGo(body,btn){
+ if(btn){btn.disabled=true;btn.dataset.t=btn.innerHTML;btn.innerHTML='Abriendo Wompi…'}
+ try{
+  if(body.kind!=='nuevo')body.idToken=await FB.auth.currentUser.getIdToken();
+  const r=await fetch('/api/wompi/iniciar',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));
+  if(!r.ok||!j.url)throw new Error(j.error||'No se pudo abrir Wompi. Intenta de nuevo o paga con Bre-B.');
+  try{localStorage.setItem('natara-wompi',JSON.stringify({o:j.orderId,t:j.token||'',at:Date.now()}))}catch(e){}
+  location.href=j.url;
+ }catch(e){toast(e.message,'bad');if(btn&&btn.isConnected){btn.disabled=false;btn.innerHTML=btn.dataset.t}}
+}
+// Al volver de Wompi (?wompi=<pedido>&id=<transacción>): se confirma con el servidor y se muestra el resultado
+async function wompiReturn(){
+ const q=new URLSearchParams(location.search);const oid=q.get('wompi');if(!oid||!/^wom_\w+$/.test(oid))return;const tx=q.get('id')||'';
+ history.replaceState(null,'',location.pathname);
+ let sv={};try{sv=JSON.parse(localStorage.getItem('natara-wompi')||'{}')}catch(e){}const tok=sv.o===oid?sv.t:'';
+ openModal('Confirmando tu pago…',`<div class="empty">${ic('clock',30)}Estamos confirmando tu pago con Wompi. No cierres esta página.</div>`,'');
+ let j={};
+ for(let i=0;i<10;i++){
+  try{const r=await fetch(`/api/wompi/estado?id=${encodeURIComponent(tx)}&o=${encodeURIComponent(oid)}`,{headers:tok?{'x-natara-token':tok}:{}});j=await r.json().catch(()=>({}));if(!r.ok)j={error:j.error||'No pudimos revisar el pago'}}catch(e){j={error:'Sin conexión'}}
+  if(j.error||j.done||j.manual||['DECLINED','VOIDED','ERROR','MONTO'].includes(j.status))break;
+  await new Promise(r=>setTimeout(r,i<4?2500:6000));
+ }
+ wompiResult(j,oid);
+}
+function wompiResult(j,oid){
+ const ok=(t,b,btns)=>openModal(t,b,btns||`<button class="btn primary" data-a="close-modal">Listo</button>`);
+ if(j.error)return ok('No pudimos confirmar el pago',`<p style="margin:0">${esc(j.error)}. Si Wompi te cobró, no te preocupes: el pago queda registrado y se activa solo. Si en unos minutos no ves el cambio, escríbenos por WhatsApp ${esc(WA_TXT)}.</p>`);
+ if(['DECLINED','VOIDED','ERROR'].includes(j.status))return ok('El pago no fue aprobado',`<div class="banner bad">${ic('alert')}<div class="grow">Wompi no aprobó el pago, así que <b>no se te cobró nada</b>. Puedes intentar otra vez con otro medio de pago o pagar con la llave Bre-B.</div></div>`);
+ if(j.manual||j.status==='MONTO')return ok('Recibimos tu pago',`<p style="margin:0">Tu pago de ${money(j.amount||0)} quedó registrado (ref. <b class="mono">${esc(j.ref||'')}</b>). Samanat lo revisa y lo activa en breve; te avisamos.</p>`);
+ if(!j.done)return ok('Tu pago está en proceso',`<p style="margin:0">Wompi todavía está confirmando tu pago (pasa a veces con PSE). Apenas se apruebe, ${j.type==='nuevo'?'se crea tu cuenta y te llega un correo con tu usuario':'se activa solo'}. No tienes que volver a pagar.</p>`);
+ try{localStorage.removeItem('natara-wompi')}catch(e){}
+ if(j.type==='renovacion')return ok('¡Pago aprobado!',`<div class="banner info">${ic('check')}<div class="grow">Recibimos tu pago de <b>${money(j.amount)}</b>.${j.due?` Tu cuenta queda activa hasta el <b>${fdate(j.due)}</b>.`:''} ¡Gracias!</div></div>`);
+ if(j.type==='modulo'){const it=reqItem(j.mod);return ok('¡Pago aprobado!',`<div class="banner info">${ic('check')}<div class="grow">${j.mod==='implementacion'?'Recibimos el pago de la implementación. Te escribimos por WhatsApp para acordar el día.':`Ya tienes <b>${esc(it?.name||'el módulo')}</b> en tu menú.`}</div></div>`)}
+ // negocio nuevo
+ if(!j.pass)return ok('¡Tu cuenta está lista!',`<p style="margin:0">Tu negocio ya quedó creado en Natara. Entra con tu correo${j.email?` <b>${esc(j.email)}</b>`:''} y la contraseña temporal que te mostramos. Si no la tienes, toca <b>¿Olvidaste tu contraseña?</b> al entrar.</p>`,`<a class="btn primary" href="${REAL_URL}">Entrar a Natara</a>`);
+ const p={...welcomeParams({name:j.business},{email:j.email,name:j.owner||''},j.pass),app_url:REAL_URL};window._welcome=welcomeText(p);
+ ok('¡Bienvenido a Natara!',`<div class="banner info">${ic('check')}<div class="grow">Tu pago fue aprobado y <b>${esc(j.business)}</b> ya tiene Natara. Guarda estos datos: la contraseña temporal solo se muestra esta vez.</div></div>
+  <div class="receipt"><div class="ln"><span>Entrar en</span><span>${esc(REAL_URL)}</span></div><div class="ln"><span>Usuario</span><b>${esc(j.email)}</b></div><div class="ln"><span>Contraseña temporal</span><b class="mono">${esc(j.pass)}</b></div></div>
+  <p class="muted small" style="margin:0">Al entrar, la app te pide crear tu propia contraseña.</p><div id="mail-status"></div>`,`<button class="btn" data-a="copy-welcome">${ic('copy',16)} Copiar datos</button><a class="btn primary" href="${REAL_URL}">Entrar a Natara</a>`);
+ if(window.emailjs){const c=DEFAULT_EMAILJS;window.emailjs.send(c.service,c.template,p,{publicKey:c.key}).then(()=>{const b=$('#mail-status');if(b)b.innerHTML=`<div class="banner info">${ic('mail')}<div class="grow">También te los enviamos a <b>${esc(j.email)}</b>.</div></div>`}).catch(()=>{})}
+}
 const modOrder=(t,mod)=>(S.orders||[]).find(o=>o.id===`mod_${t.id}_${mod}`&&o.status==='pendiente');
 let modState=null;
 function modBuyModal(){const t=tenant();const it=reqItem(modState.mod);const setup=modState.mod==='implementacion';
  openModal(`Contratar ${it.name}`,`<p class="muted small" style="margin:0">${setup?'Pago único. Después de confirmarlo te escribimos para agendar el día.':`Pagas hoy el primer mes. Apenas Samanat confirme el pago, el módulo aparece en tu menú y desde tu próxima cuota se suma: tu cuota mensual queda en <b>${money(fee(t)+it.price)}</b>.`}</p>
-  ${breBox(it.price,modState.ref)}
+  ${wompiBtn('modulo','wompi-mod',it.price)}${breBox(it.price,modState.ref)}
   <form class="stack" data-f="mod-report" id="mod-form" novalidate>${field('Número de comprobante (opcional)',inp('comp','','text','placeholder="Lo encuentras en el recibo de tu banco" autocomplete="off"'))}</form>`,
   `<button class="btn" data-a="close-modal">Cancelar</button><button class="btn primary" data-a="submit" data-form="mod-form">${ic('check',16)} Ya pagué</button>`)}
 let payState=null;
 function payModal(){
  const t=tenant();if(!payState)payState={months:1,ref:genRef()};const amt=fee(t)*(payState.months===12?ANNUAL_MONTHS:1);
  openModal('Pagar mi cuota',`<div class="seg"><button type="button" class="${payState.months===1?'on':''}" data-a="pay-months" data-v="1">1 mes · ${money(fee(t))}</button><button type="button" class="${payState.months===12?'on':''}" data-a="pay-months" data-v="12">12 meses · ${money(fee(t)*ANNUAL_MONTHS)} (2 gratis)</button></div>
-  ${breBox(amt,payState.ref)}
+  ${wompiBtn('renovacion','wompi-renov',amt)}${breBox(amt,payState.ref)}
   <form class="stack" data-f="pay-report" id="pay-form" novalidate>${field('Número de comprobante (opcional)',inp('comp','','text','placeholder="Lo encuentras en el recibo de tu banco" autocomplete="off"'))}</form>
   <p class="muted small" style="margin:0">Samanat confirma el pago y extiende tu cuenta ${payState.months===12?'12 meses':'un mes'}. Mientras lo revisa, tu acceso no se bloquea.</p>`,
   `<button class="btn" data-a="close-modal">Cancelar</button><button class="btn primary" data-a="submit" data-form="pay-form">${ic('check',16)} Ya pagué</button>`);
@@ -2583,7 +2634,7 @@ function coOpen(plan){co={step:1,plan:plan||'basico',extra:[],months:1,setup:fal
 function coRender(){
  const F=co.form;const v=k=>esc(F[k]||'');
  if(co.step===1){
-  openModal('Contrata Natara',`<p class="muted small" style="margin:0">Elige tu plan, cuéntanos de tu negocio y paga con Bre-B. Cuando confirmemos el pago te llega un correo con tu usuario y contraseña.</p>
+  openModal('Contrata Natara',`<p class="muted small" style="margin:0">Elige tu plan, cuéntanos de tu negocio y paga ${wompiOn('nuevo')?'con Wompi (tarjeta, PSE o Nequi) o con Bre-B':'con Bre-B'}. ${wompiOn('nuevo')?'Con Wompi tu cuenta se crea al instante':'Cuando confirmemos el pago te llega un correo con tu usuario y contraseña'}.</p>
   <div class="co-plans">${PLANS.map(p=>`<button type="button" class="co-plan ${co.plan===p.id?'on':''}" data-a="co-plan" data-v="${p.id}"><b>${p.name}</b><span class="co-price">${money(p.price)}<small>/mes</small></span><span class="small muted">${p.mods.filter(promoMod).map(m=>modById(m).name).join(' · ')}</span></button>`).join('')}</div>
   ${coExtras().length?`<div class="stack" style="gap:6px"><b class="small">Agrega módulos a tu plan (opcional)</b><div class="co-extras">${coExtras().map(m=>`<label class="check"><input type="checkbox" data-c="co-extra" value="${m.id}" ${co.extra.includes(m.id)?'checked':''}><span>${m.name} <b class="num">+${money(m.price)}/mes</b><small>${m.desc}</small></span></label>`).join('')}</div></div>`:''}
   <div class="seg"><button type="button" class="${co.months===1?'on':''}" data-a="co-months" data-v="1">Pago mensual</button><button type="button" class="${co.months===12?'on':''}" data-a="co-months" data-v="12">Pago anual (2 meses gratis)</button></div>
@@ -2599,7 +2650,7 @@ function coRender(){
   <div class="co-total"><span>Total a pagar hoy</span><b>${money(coTotal())}</b></div><div id="co-err"></div>`,
   `<button class="btn" data-a="close-modal">Cancelar</button><button class="btn primary" data-a="co-next">Continuar al pago ${ic('arrow',15)}</button>`,true);
  }else if(co.step===2){
-  openModal('Paga con Bre-B',`${breBox(coTotal(),co.ref)}
+  openModal(wompiOn('nuevo')?'Paga tu plan':'Paga con Bre-B',`${wompiBtn('nuevo','wompi-new',coTotal())}${breBox(coTotal(),co.ref)}
   <form class="stack" data-f="co-pay" id="co-pay-form" novalidate>${field('Número de comprobante (opcional)',`<input class="input" name="comp" autocomplete="off" placeholder="Lo encuentras en el recibo de tu banco">`)}</form>
   <p class="muted small" style="margin:0">Compras el plan ${planById(co.plan).name}${co.extra.length?' + '+co.extra.map(m=>modById(m).name).join(', '):''} · ${co.months===12?'12 meses':'1 mes'}${co.setup?' · con implementación':''}, para <b>${esc(F.business)}</b>.</p><div id="co-err"></div>`,
   `<button class="btn" data-a="co-back">Atrás</button><button class="btn primary" data-a="submit" data-form="co-pay-form" id="co-paid">${ic('check',16)} Ya pagué</button>`,true);
@@ -3165,13 +3216,13 @@ function tenantModal(t){
 }
 function aSolicitudes(){
  const R=S.requests.slice().sort((a,b)=>b.at-a.at);
- const O=(S.orders||[]).filter(o=>o.status==='pendiente').sort((a,b)=>b.at-a.at);const H=(S.orders||[]).filter(o=>o.status!=='pendiente').sort((a,b)=>(b.doneAt||b.at)-(a.doneAt||a.at)).slice(0,10);
+ const O=(S.orders||[]).filter(o=>o.status==='pendiente').sort((a,b)=>b.at-a.at);const H=(S.orders||[]).filter(o=>o.status!=='pendiente'&&o.status!=='wompi').sort((a,b)=>(b.doneAt||b.at)-(a.doneAt||a.at)).slice(0,10);
  const what=o=>o.type==='modulo'?(o.mod==='implementacion'?'Implementación asistida (pago único)':`Módulo ${reqItem(o.mod)?.name} (primer mes)`):`Plan ${planById(o.plan).name}${(o.mods||[]).length?' + '+o.mods.map(m=>modById(m)?.name).join(', '):''} · ${o.months===12?'12 meses':'1 mes'}${o.setup?' · con implementación':''}`;
  const who=o=>o.type==='nuevo'?`<b>${esc(o.business)}</b><div class="muted small">${esc(o.owner)} · ${esc(o.email)} · ${esc(o.phone)}</div>`:`<b>${esc(S.tenants.find(x=>x.id===o.tid)?.name||o.business||'')}</b>`;
- return `<div class="page-head"><div><h1>Solicitudes y pagos</h1><p>Pagos con tu llave Bre-B por confirmar, y módulos que tus clientes quieren.</p></div></div>
+ return `<div class="page-head"><div><h1>Solicitudes y pagos</h1><p>Pagos con tu llave Bre-B por confirmar, y módulos que tus clientes quieren. Los pagos con Wompi se activan solos y quedan en el historial.</p></div></div>
   <div class="card"><h2>Pagos por confirmar <span class="sub">llave ${esc(payInfo().llave)} · <a href="#" data-a="go" data-v="planes">cambiar</a></span></h2>${O.length?`<div class="hint" style="margin-bottom:12px">${ic('info',15)} Busca en tu banco un pago por el <b>valor exacto</b> con la <b>referencia</b>. Al aprobar una renovación se extiende la cuenta; al aprobar un cliente nuevo se crea el negocio y le llega el correo con su acceso.</div>
-   <div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Quién</th><th>Qué paga</th><th>Referencia</th><th class="r">Valor</th><th></th></tr></thead><tbody>${O.map(o=>`<tr><td style="white-space:nowrap">${fdt(o.at)}</td><td>${o.type==='nuevo'?'<span class="pill ac">Cliente nuevo</span>':o.type==='modulo'?'<span class="pill warn">Módulo</span>':'<span class="pill">Renovación</span>'}</td><td>${who(o)}</td><td class="small">${what(o)}</td><td><span class="mono">${esc(o.ref)}</span>${o.comprobante?`<div class="muted small">Comp. ${esc(o.comprobante)}</div>`:''}</td><td class="r num"><b>${money(o.amount)}</b>${(()=>{const x=ordExpected(o);return x!=null&&Math.round(x)!==Math.round(o.amount)?`<div><span class="pill bad" title="El valor lo calculó el navegador del cliente. Revisa cuánto llegó a tu cuenta antes de aprobar.">Debería ser ${money(x)}</span></div>`:''})()}</td><td class="r" style="white-space:nowrap"><button class="btn sm" data-a="ord-no" data-id="${o.id}">Rechazar</button> <button class="btn sm primary" data-a="ord-ok" data-id="${o.id}">${ic('check',14)} Aprobar</button></td></tr>`).join('')}</tbody></table></div>`:`<p class="muted small" style="margin:0">No hay pagos pendientes. Cuando un cliente pague su cuota o alguien compre desde la demo, aparece aquí.</p>`}
-   ${H.length?`<details style="margin-top:12px"><summary class="small"><b>Historial de pagos revisados</b></summary><div class="tbl-wrap"><table><tbody>${H.map(o=>`<tr><td class="small">${fdate(o.doneAt||o.at)}</td><td class="small">${o.type==='nuevo'?esc(o.business):esc(S.tenants.find(x=>x.id===o.tid)?.name||'')}</td><td class="mono small">${esc(o.ref)}</td><td class="r num small">${money(o.amount)}</td><td>${o.status==='aprobada'?'<span class="pill good">Aprobado</span>':'<span class="pill bad">Rechazado</span>'}</td></tr>`).join('')}</tbody></table></div></details>`:''}</div>
+   <div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Quién</th><th>Qué paga</th><th>Referencia</th><th class="r">Valor</th><th></th></tr></thead><tbody>${O.map(o=>`<tr><td style="white-space:nowrap">${fdt(o.at)}</td><td>${o.type==='nuevo'?'<span class="pill ac">Cliente nuevo</span>':o.type==='modulo'?'<span class="pill warn">Módulo</span>':'<span class="pill">Renovación</span>'}</td><td>${who(o)}</td><td class="small">${what(o)}</td><td><span class="mono">${esc(o.ref)}</span>${o.comprobante?`<div class="muted small">Comp. ${esc(o.comprobante)}</div>`:''}${o.pay==='wompi'?`<div><span class="pill ac">Pagado con Wompi</span></div>${o.wnote?`<div class="small" style="color:var(--bad,#b3261e)">${esc(o.wnote)}</div>`:''}`:''}</td><td class="r num"><b>${money(o.amount)}</b>${(()=>{const x=ordExpected(o);return x!=null&&Math.round(x)!==Math.round(o.amount)?`<div><span class="pill bad" title="El valor lo calculó el navegador del cliente. Revisa cuánto llegó a tu cuenta antes de aprobar.">Debería ser ${money(x)}</span></div>`:''})()}</td><td class="r" style="white-space:nowrap"><button class="btn sm" data-a="ord-no" data-id="${o.id}">Rechazar</button> <button class="btn sm primary" data-a="ord-ok" data-id="${o.id}">${ic('check',14)} Aprobar</button></td></tr>`).join('')}</tbody></table></div>`:`<p class="muted small" style="margin:0">No hay pagos pendientes. Cuando un cliente pague su cuota o alguien compre desde la demo, aparece aquí.</p>`}
+   ${H.length?`<details style="margin-top:12px"><summary class="small"><b>Historial de pagos revisados</b></summary><div class="tbl-wrap"><table><tbody>${H.map(o=>`<tr><td class="small">${fdate(o.doneAt||o.at)}</td><td class="small">${o.type==='nuevo'?esc(o.business):esc(S.tenants.find(x=>x.id===o.tid)?.name||'')}</td><td class="mono small">${esc(o.ref)}</td><td class="r num small">${money(o.amount)}</td><td>${o.status==='aprobada'?`<span class="pill good">${o.pay==='wompi'?'Wompi · activado solo':'Aprobado'}</span>`:'<span class="pill bad">Rechazado</span>'}</td></tr>`).join('')}</tbody></table></div></details>`:''}</div>
   <h2 style="font-size:16px;margin-top:4px">Módulos solicitados</h2>
   <div class="card">${R.length?`<div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Negocio</th><th>Módulo</th><th class="r">Valor</th><th>Estado</th><th></th></tr></thead><tbody>${R.map(r=>{const t=S.tenants.find(x=>x.id===r.tid);const m=reqItem(r.mod);return`<tr><td>${fdate(r.at)}</td><td><b>${esc(t?.name)}</b></td><td>${m.name}</td><td class="r num">${money(m.price)}${m.once?' una vez':'/mes'}</td><td>${r.status==='pendiente'?'<span class="pill warn">Pendiente</span>':r.status==='aprobada'?'<span class="pill good">Activado</span>':'<span class="pill">Rechazada</span>'}</td><td class="r" style="white-space:nowrap">${r.status==='pendiente'?`<button class="btn sm" data-a="req-no" data-id="${r.id}">Rechazar</button> <button class="btn sm primary" data-a="req-ok" data-id="${r.id}">Activar</button>`:''}</td></tr>`}).join('')}</tbody></table></div>`:`<div class="empty">${ic('inbox',26)}No hay solicitudes.</div>`}</div>`;
 }
@@ -3283,6 +3334,9 @@ document.addEventListener('click',e=>{
   'neg-ped':()=>{const on=!pedOn();setOpt('pedidos',on);toast(on?'Pedidos de vendedores encendidos':'Pedidos de vendedores apagados')},
   'ped-take':()=>{const x=S.pedidos.find(y=>y.id===id);if(x&&x.st==='caja'&&x.caja&&x.caja!==me().id&&pos.ped!==id)return openModal('Este pedido ya está en caja',`<p style="margin:0"><b>${esc(userName(x.caja))}</b> abrió el pedido <b>${pedNo(x)}</b> en su caja. ¿Lo cobras tú?</p>`,`<button class="btn" data-a="close-modal">No</button><button class="btn primary" data-a="ped-take-ok" data-id="${id}">Sí, lo cobro yo</button>`);pedTake(id)},
   'ped-take-ok':()=>{closeModal();pedTake(id)},
+  'wompi-renov':()=>wompiGo({kind:'renovacion',months:payState.months},el),
+  'wompi-mod':()=>wompiGo({kind:'modulo',mod:modState.mod},el),
+  'wompi-new':()=>{const F=co.form;wompiGo({kind:'nuevo',plan:co.plan,mods:co.extra.slice(),months:co.months,setup:!!co.setup,business:F.business,btype:F.btype,city:F.city,owner:F.owner,phone:F.phone,email:F.email},el)},
   'ped-release':()=>{closeModal();pedRelease()},
   'ped-back':()=>{const x=S.pedidos.find(y=>y.id===id);if(!x||!x.open)return;pos.pmot='';
    openModal('Devolver al vendedor',`<p style="margin:0 0 10px">El pedido <b>${pedNo(x)}</b> vuelve al celular de <b>${esc(userName(x.by))}</b> para que lo corrija y lo mande otra vez. Mientras tanto sale de la caja.</p>
@@ -3438,11 +3492,11 @@ document.addEventListener('click',e=>{
    if(o.type==='modulo'){const t=S.tenants.find(x=>x.id===o.tid);if(!t)return toast('Ese negocio ya no existe','bad');const it=reqItem(o.mod);
     if(o.mod==='implementacion'){t.setupPaid=true;S.messages.push({id:uid(),to:t.id,kind:'aviso',title:'Recibimos tu pago de la implementación',body:`Confirmamos tu pago de ${money(o.amount)} (ref. ${o.ref}). Te escribiremos por WhatsApp para acordar el día. Ten a mano tu lista de productos o fotos del inventario.`,at:Date.now(),readBy:[]})}
     else{if(!t.mods.includes(o.mod))t.mods.push(o.mod);S.messages.push({id:uid(),to:t.id,kind:'promo',title:`Activamos ${it.name}`,body:`Confirmamos tu pago de ${money(o.amount)} (ref. ${o.ref}). Ya tienes ${it.name} en tu menú. Desde tu próxima cuota pagas ${money(fee(t))} al mes.`,at:Date.now(),readBy:[]})}
-    S.payments.push({id:uid(),tid:t.id,amount:o.amount,at:Date.now(),method:'Bre-B',concept:o.mod==='implementacion'?'Implementación asistida':`Módulo ${it.name} (primer mes)`,ref:o.ref});
+    S.payments.push({id:uid(),tid:t.id,amount:o.amount,at:Date.now(),method:o.pay==='wompi'?'Wompi':'Bre-B',concept:o.mod==='implementacion'?'Implementación asistida':`Módulo ${it.name} (primer mes)`,ref:o.ref});
     S.requests.filter(r=>r.tid===t.id&&r.mod===o.mod&&r.status==='pendiente').forEach(r=>r.status='aprobada');
     S.orders=S.orders.filter(x=>x.id!==o.id);S.orders.push({...o,id:'h'+uid(),status:'aprobada',doneAt:Date.now()});save();render();return toast(`${it.name} activado para ${t.name}`)}
    if(o.type==='renovacion'){const t=S.tenants.find(x=>x.id===o.tid);if(!t)return toast('Ese negocio ya no existe','bad');const d0=new Date(Math.max(t.due,sod(Date.now())));d0.setMonth(d0.getMonth()+(o.months||1));t.due=d0.getTime();t.status='activo';
-    S.payments.push({id:uid(),tid:t.id,amount:o.amount,at:Date.now(),method:'Bre-B',concept:o.months===12?'Anualidad':'Mensualidad',ref:o.ref});
+    S.payments.push({id:uid(),tid:t.id,amount:o.amount,at:Date.now(),method:o.pay==='wompi'?'Wompi':'Bre-B',concept:o.months===12?'Anualidad':'Mensualidad',ref:o.ref});
     S.messages.push({id:uid(),to:t.id,kind:'vencimiento',title:'Recibimos tu pago',body:`Confirmamos tu pago de ${money(o.amount)} (ref. ${o.ref}). Tu cuenta queda activa hasta el ${fdate(t.due)}. ¡Gracias!`,at:Date.now(),readBy:[]});
     S.orders=S.orders.filter(x=>x.id!==o.id);S.orders.push({...o,id:'h'+uid(),status:'aprobada',doneAt:Date.now()});save();render();return toast(`Pago aprobado. ${t.name} queda activo hasta el ${fdate(t.due)}`)}
    const email=o.email.toLowerCase();const er=m=>openModal('No se pudo crear el negocio',`<p style="margin:0">${m}</p>`,`<button class="btn primary" data-a="close-modal">Entendido</button>`);
@@ -3932,6 +3986,7 @@ function rBeat(u,force){if(!RB.profileReady)return;if(!force&&Date.now()-RB.last
 if(REAL){const go=()=>fbBoot();if(window.FB)go();else window.addEventListener('fb-ready',go,{once:true})}
 else{const go=()=>visCount().then(()=>{if(DEMO_ADMIN)visLoad(true)});if(window.FB)go();else window.addEventListener('fb-ready',go,{once:true})}
 
+wompiLoad();setTimeout(wompiReturn,300);
 setInterval(()=>{const u=me();if(u&&u.tid&&isLocked()&&!document.querySelector('.lock-card'))render()},60000);
 render();
 </script>
