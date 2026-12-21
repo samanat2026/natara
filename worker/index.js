@@ -386,7 +386,7 @@ async function prueba(req, env) {
 async function sendMail(env, cfg, to, toName, subject, message) {
   const c = { service: 'service_3bmy9mk', key: 'JKLQXaLvFb22L5iDo', ...(cfg.emailjs || {}) };
   const r = await fetch('https://api.emailjs.com/api/v1.0/email/send', { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ service_id: c.service, template_id: env.EMAILJS_AVISO, user_id: c.key, accessToken: env.EMAILJS_PRIVATE, template_params: { to_email: to, to_name: toName, subject, message, from_name: 'Samanat' } }) });
+    body: JSON.stringify({ service_id: c.service, template_id: env.EMAILJS_AVISO, user_id: c.key, accessToken: env.EMAILJS_PRIVATE, template_params: { to_email: to, to_name: toName, subject, message, from_name: 'Samanat', name: 'Samanat', email: ADMIN } }) });
   if (!r.ok) throw new Error('emailjs ' + r.status + ' ' + (await r.text()).slice(0, 200));
 }
 
