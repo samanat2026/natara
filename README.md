@@ -26,6 +26,7 @@ El kardex necesita un índice compuesto, definido en [`firestore.indexes.json`](
 **Versión de las reglas:** el diagnóstico (`/diagnostico/`, punto 7) dice si las reglas publicadas en Firebase son las más recientes. Cada vez que se cambien las reglas, hay que cambiar la fecha en `match /rulesver` de `firestore.rules` y en `RULES_VER` de `diagnostico/index.html` (`tools/check.py` revisa que coincidan).
 
 - **Ventas, cajas y kardex:** cualquier usuario del negocio los crea, pero solo el dueño los cambia o los borra. Un empleado solo puede confirmar una transferencia, anular una venta si tiene el permiso *Anular ventas* (queda guardado quién, cuándo y por qué) y cerrar una caja abierta.
+- **Prueba gratis:** un negocio con `trial: true` queda bloqueado apenas pasa `due`, sin días de gracia.
 - **Pago reportado ("Ya pagué"):** la fecha del reporte tiene que ser la de ese momento, y la cuenta sigue activa como máximo 10 días después del vencimiento (3 de gracia + 7 de revisión), aunque el dueño reporte varias veces.
 
 ### Revisión automática
@@ -71,6 +72,23 @@ Para negocios con varios vendedores que hoy anotan en papelitos (almacenes de te
 - Datos: `tenants/{tid}/pedidos/{id}` con `num, at, by, cust, items, total, st (abierto, caja, pagado, anulado), open`. En vivo solo se escuchan los de hoy, y solo si el negocio tiene el módulo; los abiertos de días anteriores se leen una vez al entrar.
 - **Reglas:** cualquier usuario del negocio crea pedidos a su nombre; la caja los mueve mientras siguen abiertos; nadie cambia quién lo hizo ni su número; un pedido cerrado ya no se toca y solo el dueño los borra.
 - **Interruptor:** el dueño lo enciende o apaga en *Mi negocio* (arranca encendido).
+
+### Prueba gratis de 7 días (desde el 21 de diciembre de 2026)
+
+En la demo, *Contratar* ahora es **Empezar mis 7 días gratis**: el negocio elige el plan (y módulos extra) que quiere probar, llena sus datos y su cuenta se crea **al instante**, sin pagar ni dejar tarjeta. Ve su usuario y contraseña temporal en pantalla y también le llegan por correo.
+
+- **Servidor:** `POST /api/prueba/iniciar` en `worker/index.js`. Crea el usuario en Firebase Auth y el negocio con `trial: true` y `due` = ahora + 7 días. Solo necesita el secreto `FB_SA`.
+- **Una sola prueba por persona:** cada correo y cada celular quedan anotados en `trials/` (con un hash, sin datos personales) y no pueden volver a pedir prueba, aunque después se borren sus datos. Máximo 3 pruebas al día por conexión (`trial_ip/`).
+- **Durante la prueba:** el dueño ve en *Inicio* cuántos días le quedan y el botón *Pagar ahora*. En la consola sale *Prueba gratis · N d*.
+- **Al terminar los 7 días:** la cuenta se bloquea (sin los 3 días de gracia de una cuota normal; las reglas también) y la pantalla dice hasta qué día se guardan los datos, con *Pagar mi cuota* (Wompi o Bre-B). Al pagar, la cuenta queda normal (`trial: false`) y el mes se cuenta desde el día del pago. Si reporta un pago con Bre-B, sigue entrando mientras Samanat lo revisa.
+- **Avisos y borrado (cron diario, 8:00 a. m.):** 2 días antes de terminar, un recordatorio; el día que termina, *Tu prueba terminó* con la fecha de borrado; un día antes de borrar, el último aviso. **3 días después de terminar** se borra todo: el negocio y sus colecciones, usuarios (también en Firebase Auth), mensajes, solicitudes y actividad. Los pagos y pedidos se conservan. A Samanat le llega un correo con los datos de la prueba borrada.
+  - **Nunca se borra sin aviso:** solo se borra si llegaron los dos avisos (el primero hace 2 días o más). Si el correo falla, se reintenta al otro día y la fecha corre.
+  - No se toca un negocio con un pago reportado pendiente ni uno que Samanat suspendió.
+- **Encender los correos de aviso (necesario para que se borre algo):**
+  1. En EmailJS → *Account* → *Security*, activa **Allow EmailJS API for non-browser applications** y copia la **Private Key**.
+  2. Crea una plantilla nueva: *To Email* `{{to_email}}`, *Subject* `{{subject}}`, *Content* `{{message}}`. Copia su id.
+  3. En Cloudflare → Workers → `natara-app` → *Settings* → *Variables and Secrets*, agrega los secretos `EMAILJS_PRIVATE` (la Private Key) y `EMAILJS_AVISO` (el id de la plantilla).
+- **Si el servidor no está disponible** (falta `FB_SA`), la solicitud queda en la consola, en *Solicitudes y pagos*, como *Prueba gratis*: al aprobarla se crea el negocio con sus 7 días y le llega el correo con su acceso.
 
 ### Pagos con Wompi (junto a la llave Bre-B)
 

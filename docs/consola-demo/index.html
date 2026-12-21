@@ -933,7 +933,12 @@ window.addEventListener('storage',e=>{
 const me=()=>S.users.find(u=>u.id===sess.uid)||null;
 const tenant=()=>{const u=me();return u&&u.tid?S.tenants.find(t=>t.id===u.tid):null};
 const GRACE_DAYS=3; // días de gracia después del vencimiento antes del bloqueo automático
-const lockDate=t=>t.due+GRACE_DAYS*DAY;
+// Prueba gratis: 7 días sin pagar. Al terminar se bloquea (sin días de gracia) y, si 3 días después
+// no han pagado, el servidor (worker/index.js) borra todo, siempre después de avisar por correo.
+const TRIAL_DAYS=7,TRIAL_DEL_DAYS=3;
+const onTrial=t=>!!t&&t.trial===true;
+const trialDelDate=t=>t.due+TRIAL_DEL_DAYS*DAY;
+const lockDate=t=>t.due+(onTrial(t)?0:GRACE_DAYS)*DAY;
 // El pago reportado da 7 días mientras Samanat lo revisa, pero nunca más de 10 días después del vencimiento (igual que las reglas)
 const pendingPay=t=>(S.orders||[]).find(o=>o.id==='pend_'+t.id&&o.status==='pendiente'&&Date.now()<o.at+7*DAY&&Date.now()<t.due+(GRACE_DAYS+7)*DAY);
 const overdueLocked=t=>!!t&&t.status==='activo'&&Date.now()>lockDate(t)&&!pendingPay(t);
@@ -1221,7 +1226,8 @@ const field=(label,inner,cls='')=>`<div class="field ${cls}"><label>${label}</la
 const inp=(name,val='',type='text',extra='')=>`<input class="input" id="f-${name}" name="${name}" type="${type}" value="${esc(val)}" ${extra}>`;
 const minp=(name,val='',extra='')=>`<div class="money-in"><span>$</span><input class="input num" id="f-${name}" name="${name}" type="text" inputmode="numeric" autocomplete="off" data-money value="${val===''||val==null?'':grp(val)}" ${extra}></div>`;
 const sel=(name,opts,val,extra='')=>`<select class="input" id="f-${name}" name="${name}" ${extra}>${opts.map(o=>{const[v,l]=Array.isArray(o)?o:[o,o];return`<option value="${esc(v)}" ${String(v)===String(val)?'selected':''}>${esc(l)}</option>`}).join('')}</select>`;
-const pillDue=t=>{const d=daysUntil(t.due);if(t.status!=='activo')return`<span class="pill bad">${ic('lock',12)} Suspendido</span>`;if(overdueLocked(t))return`<span class="pill bad">${ic('lock',12)} Bloqueado por vencimiento</span>`;if(d<0){const left=Math.max(0,daysUntil(lockDate(t)));return`<span class="pill bad">Vencido · se bloquea ${left?`en ${left} d`:'hoy'}</span>`}if(d<=5)return`<span class="pill warn">Vence en ${d} d</span>`;return`<span class="pill good">Al día</span>`};
+const pillDue=t=>{const d=daysUntil(t.due);if(t.status!=='activo')return`<span class="pill bad">${ic('lock',12)} Suspendido</span>`;
+ if(onTrial(t)){if(Date.now()<t.due)return`<span class="pill warn">${ic('gift',12)} Prueba gratis · ${d>0?`${d} d`:'último día'}</span>`;return pendingPay(t)?`<span class="pill warn">Prueba terminada · pago en revisión</span>`:`<span class="pill bad">${ic('lock',12)} Prueba terminada · se borra el ${fshort(trialDelDate(t))}</span>`}if(overdueLocked(t))return`<span class="pill bad">${ic('lock',12)} Bloqueado por vencimiento</span>`;if(d<0){const left=Math.max(0,daysUntil(lockDate(t)));return`<span class="pill bad">Vencido · se bloquea ${left?`en ${left} d`:'hoy'}</span>`}if(d<=5)return`<span class="pill warn">Vence en ${d} d</span>`;return`<span class="pill good">Al día</span>`};
 
 /* ---------- descargas (capacidad del visor) ---------- */
 let DL=null;
@@ -1408,7 +1414,7 @@ function viewLogin(){
  const byT=S.tenants.filter(t=>DEMO_ADMIN||t.status==='activo').sort((a,b)=>(a.status!=='activo')-(b.status!=='activo')||rank[a.plan]-rank[b.plan]).map(t=>{const p=planById(t.plan);const extras=t.mods.filter(m=>!p.mods.includes(m));const susp=t.status!=='activo';
   return `<div class="plan-demo ${susp?'susp':''}"><div class="pd-head">${susp?`<div><span class="pd-kicker">Así se ve una cuenta suspendida</span><strong>${esc(t.name)}</strong><span class="muted small">${esc(t.type)} · plan ${p.name} sin pagar</span></div><span class="pill bad">${ic('lock',12)} Suspendida</span>`:`<div><span class="pd-kicker">Ejemplo: ${esc(t.name)} · ${esc(t.type)}</span><strong>Plan ${p.name}</strong><span class="muted small">${ideal[t.plan]}</span></div><div class="pd-price"><b>${money(fee(t))}</b><span class="muted small">al mes${extras.length?` · plan ${money(p.price)} + ${extras.map(m=>modById(m).name.toLowerCase()).join(', ')}`:''}</span></div>`}</div>
   ${susp?'':`<div class="chips">${t.mods.filter(promoMod).map(m=>`<span class="pill ${p.mods.includes(m)?'':'ac'}">${modById(m).name}</span>`).join('')}</div>`}
-  <div class="acc-group">${S.users.filter(u=>u.tid===t.id&&u.active).sort((a,b)=>(b.role==='dueno')-(a.role==='dueno')).map(acc).join('')}</div>${susp?'':`<button class="btn primary" data-a="co-open" data-v="${t.plan}" style="align-self:flex-start">${ic('cart',16)} Contratar el plan ${p.name}</button>`}</div>`}).join('');
+  <div class="acc-group">${S.users.filter(u=>u.tid===t.id&&u.active).sort((a,b)=>(b.role==='dueno')-(a.role==='dueno')).map(acc).join('')}</div>${susp?'':`<button class="btn primary" data-a="co-open" data-v="${t.plan}" style="align-self:flex-start">${ic('gift',16)} Probar el plan ${p.name} 7 días gratis</button>`}</div>`}).join('');
  return `<div class="login">${loginBrand()}
   <section class="login-pick">
    <div><h2>${DEMO_ADMIN?'Demo · Consola de Samanat':'Entra a la demo'}</h2><p class="muted" style="margin:6px 0 0">${DEMO_ADMIN?'Esta página es solo para ti. Usa los mismos datos de la demo de clientes, más tu consola de superusuario.':'Elige una cuenta. Cada rol ve sus propios módulos.'}</p></div>
@@ -1417,7 +1423,7 @@ function viewLogin(){
    ${DEMO_ADMIN?`<button class="btn sm" data-a="lg-mode" data-v="form" style="align-self:flex-start">${ic('lock',15)} Ver el inicio de sesión con validaciones</button>`:''}
    <div class="hint">${ic('info',15)} <b>Así se ve Natara por dentro.</b> Cada negocio de ejemplo usa un plan distinto, con su precio. Entra como dueño para ver lo que incluye ese plan, o como cajero para ver solo lo que el dueño le permite. Los datos son de ejemplo: puedes vender, cargar inventario y probar sin miedo.</div>
    ${byT}
-   <div class="cta-buy"><b>¿Quieres Natara para tu negocio?</b><span>Contrátalo aquí mismo y paga con Bre-B. Te llega tu usuario por correo. Desde ${money(planById('basico').price)} al mes.</span><button class="btn primary" data-a="co-open" data-v="basico" style="align-self:flex-start">${ic('cart',16)} Contratar Natara</button><span class="small muted">¿Dudas? <a class="linkish" href="${waLink('Hola, quiero saber más de Natara para mi negocio')}" target="_blank" rel="noopener">${ic('chat',14)} WhatsApp ${WA_TXT}</a> · <span class="mono">samanat2026@gmail.com</span></span></div>
+   <div class="cta-buy"><b>¿Quieres Natara para tu negocio?</b><span><b>Pruébalo gratis ${TRIAL_DAYS} días</b> con tu propio negocio: llenas tus datos y entras de una vez, sin pagar ni dejar tarjeta. Si te gusta, sigues desde ${money(planById('basico').price)} al mes.</span><button class="btn primary" data-a="co-open" data-v="basico" style="align-self:flex-start">${ic('gift',16)} Empezar mis ${TRIAL_DAYS} días gratis</button><span class="small muted">¿Dudas? <a class="linkish" href="${waLink('Hola, quiero saber más de Natara para mi negocio')}" target="_blank" rel="noopener">${ic('chat',14)} WhatsApp ${WA_TXT}</a> · <span class="mono">samanat2026@gmail.com</span></span></div>
    <button class="btn ghost sm" data-a="reset" style="align-self:flex-start">${ic('refresh',15)} Restablecer datos de la demo</button>
   </section></div>`;
 }
@@ -1518,6 +1524,16 @@ async function sendWelcome(t,u,pass,emp){
 }
 function viewLock(){
  const t=tenant();
+ if(onTrial(t)&&t.status==='activo'){const own=isOwner();
+  return `<div class="lock-screen"><div class="lock-card">
+  <div class="ic">${ic('clock',30)}</div>
+  <h1>Tu prueba gratis terminó</h1>
+  <p class="muted">La prueba de <b>${esc(t.name)}</b> terminó el ${fdate(t.due)}. ${own?'Paga tu cuota y sigues exactamente donde ibas, con todos tus productos y ventas.':'Pídele al dueño del negocio que pague la cuota para seguir usando Natara.'}</p>
+  <div class="banner bad" style="width:100%;text-align:left">${ic('alert')}<div class="grow">Tus datos están guardados hasta el <b>${fdate(trialDelDate(t))}</b>. Si para esa fecha no se registra el pago, se borran y no se pueden recuperar.</div></div>
+  ${own?`<button class="btn primary big" data-a="pay-open">${ic('wallet',18)} Pagar mi cuota · ${money(fee(t))} al mes</button>`:''}
+  ${waBtn(`Hola, soy de ${t.name}. Terminó mi prueba de Natara y quiero seguir.`,`Escribir por WhatsApp al ${WA_TXT}`,own?'btn':'btn primary')}
+  <button class="btn" data-a="logout-ask">${ic('logout')} Cerrar sesión</button>
+ </div></div>`}
  return `<div class="lock-screen"><div class="lock-card">
   <div class="ic">${ic('lock',30)}</div>
   <h1>El acceso a Natara está suspendido</h1>
@@ -1543,7 +1559,9 @@ function viewInicio(){
  const delta=ytot?Math.round((tot-ytot)/ytot*100):0;
  const myToday=tdy.filter(s=>s.seller===u.id);
  const banners=[];
- if(u.role==='dueno'&&dd<0)banners.push(`<div class="banner bad">${ic('alert')}<div class="grow"><b>Tu cuota de Natara venció el ${fdate(t.due)}.</b> Si no se registra el pago, el acceso se bloquea automáticamente el ${fdate(lockDate(t))}. Tus datos no se pierden.</div><button class="btn sm primary" data-a="pay-open">Pagar ahora</button></div>`);
+ if(u.role==='dueno'&&onTrial(t)){const ex=fee(t);banners.push(dd<0?`<div class="banner">${ic('clock')}<div class="grow"><b>Tu prueba gratis terminó el ${fdate(t.due)}.</b> Samanat está revisando tu pago; mientras tanto sigues usando Natara.</div></div>`
+  :`<div class="banner info">${ic('gift')}<div class="grow"><b>Estás en tu prueba gratis: ${dd>0?`te quedan ${dd} día${dd===1?'':'s'}`:'hoy es el último día'}</b> (hasta el ${fdate(t.due)}). Para seguir sin interrupciones paga tu cuota: ${money(ex)} al mes. No pierdes nada de lo que ya hiciste.</div><button class="btn sm primary" data-a="pay-open">Pagar ahora</button></div>`)}
+ else if(u.role==='dueno'&&dd<0)banners.push(`<div class="banner bad">${ic('alert')}<div class="grow"><b>Tu cuota de Natara venció el ${fdate(t.due)}.</b> Si no se registra el pago, el acceso se bloquea automáticamente el ${fdate(lockDate(t))}. Tus datos no se pierden.</div><button class="btn sm primary" data-a="pay-open">Pagar ahora</button></div>`);
  else if(u.role==='dueno'&&dd<=5)banners.push(`<div class="banner">${ic('alert')}<div class="grow"><b>Tu cuota de Natara vence ${dd===0?'hoy':`en ${dd} día${dd===1?'':'s'}`}</b> (${fdate(t.due)}). Paga a tiempo para no perder el acceso.</div><button class="btn sm primary" data-a="pay-open">Pagar ahora</button></div>`);
  if(u.role==='dueno'&&unread)banners.push(`<div class="banner info">${ic('bell')}<div class="grow">Tienes <b>${unread} mensaje${unread>1?'s':''} nuevo${unread>1?'s':''}</b> de Samanat.</div><button class="btn sm" data-a="go" data-v="mensajes">Leer</button></div>`);
  if(has('mesas')&&mesasOf().length){const M=mesasOf(),occ=M.filter(m=>tabOf(m.id));const pe=sum(occ,m=>tabPend(tabOf(m.id).id));const bl=occ.filter(m=>tabOf(m.id).bill).length;banners.push(`<div class="banner info">${ic('table')}<div class="grow"><b>${occ.length} de ${M.length} mesas ocupadas</b>${pe?` · ${money(pe)} por cobrar`:''}${bl?` · ${bl} ${bl>1?'pidieron':'pidió'} la cuenta`:''}</div><button class="btn sm primary" data-a="go" data-v="mesas">Ver mesas</button></div>`)}
@@ -2624,22 +2642,20 @@ let co=null;
 const coExtras=()=>MODS.filter(m=>m.id!=='lector'&&!planById(co.plan).mods.includes(m.id));
 // Lo que debería valer un pedido según los precios guardados: el valor del pedido lo escribe el navegador de quien compra
 function ordExpected(o){try{
+ if(o.trial)return 0;
  if(o.type==='nuevo'){const p=planById(o.plan);if(!p)return null;return (p.price+sum(o.mods||[],m=>modById(m)?.price||0))*(o.months===12?ANNUAL_MONTHS:1)+(o.setup?SETUP.price:0)}
  if(o.type==='renovacion'){const t=S.tenants.find(x=>x.id===o.tid);return t?fee(t)*(o.months===12?ANNUAL_MONTHS:1):null}
  if(o.type==='modulo')return o.mod==='implementacion'?SETUP.price:(reqItem(o.mod)?.price??null);
 }catch(e){}return null}
-function coTotal(){const p=planById(co.plan);const monthly=p.price+sum(co.extra,m=>modById(m).price);return monthly*(co.months===12?ANNUAL_MONTHS:1)+(co.setup?SETUP.price:0)}
 function coCapture(){const f=$('#co-form');if(f)Object.assign(co.form,Object.fromEntries(new FormData(f).entries()))}
-function coOpen(plan){co={step:1,plan:plan||'basico',extra:[],months:1,setup:false,form:{},ref:genRef()};coRender();
- if(window.FB&&!REAL)FB.getDoc(FB.doc(FB.db,'public','pay')).then(x=>{if(x.exists()){const v=x.data();if(v.llave){S.config.pay={llave:v.llave,titular:v.titular||PAY_DEFAULT.titular};if(v.notify)S.config.payNotify=v.notify;if(v.qr)S.config.pay.qr=v.qr;if(co&&co.step===2)coRender()}}}).catch(()=>{})}
+function coOpen(plan){co={step:1,plan:plan||'basico',extra:[],form:{},ref:genRef()};coRender()}
+const coMonthly=()=>planById(co.plan).price+sum(co.extra,m=>modById(m).price);
 function coRender(){
  const F=co.form;const v=k=>esc(F[k]||'');
  if(co.step===1){
-  openModal('Contrata Natara',`<p class="muted small" style="margin:0">Elige tu plan, cuéntanos de tu negocio y paga ${wompiOn('nuevo')?'con Wompi (tarjeta, PSE o Nequi) o con Bre-B':'con Bre-B'}. ${wompiOn('nuevo')?'Con Wompi tu cuenta se crea al instante':'Cuando confirmemos el pago te llega un correo con tu usuario y contraseña'}.</p>
+  openModal(`Prueba Natara gratis ${TRIAL_DAYS} días`,`<p class="muted small" style="margin:0">Elige el plan que quieres probar y cuéntanos de tu negocio. <b>No pagas nada hoy ni dejas tarjeta:</b> tu cuenta se crea al instante y tienes ${TRIAL_DAYS} días para usarla con tus propios productos y ventas.</p>
   <div class="co-plans">${PLANS.map(p=>`<button type="button" class="co-plan ${co.plan===p.id?'on':''}" data-a="co-plan" data-v="${p.id}"><b>${p.name}</b><span class="co-price">${money(p.price)}<small>/mes</small></span><span class="small muted">${p.mods.filter(promoMod).map(m=>modById(m).name).join(' · ')}</span></button>`).join('')}</div>
-  ${coExtras().length?`<div class="stack" style="gap:6px"><b class="small">Agrega módulos a tu plan (opcional)</b><div class="co-extras">${coExtras().map(m=>`<label class="check"><input type="checkbox" data-c="co-extra" value="${m.id}" ${co.extra.includes(m.id)?'checked':''}><span>${m.name} <b class="num">+${money(m.price)}/mes</b><small>${m.desc}</small></span></label>`).join('')}</div></div>`:''}
-  <div class="seg"><button type="button" class="${co.months===1?'on':''}" data-a="co-months" data-v="1">Pago mensual</button><button type="button" class="${co.months===12?'on':''}" data-a="co-months" data-v="12">Pago anual (2 meses gratis)</button></div>
-  <label class="check"><input type="checkbox" data-c="co-setup" ${co.setup?'checked':''}><span>Implementación asistida (+${money(SETUP.price)}, una sola vez)<small>${SETUP.desc}</small></span></label>
+  ${coExtras().length?`<div class="stack" style="gap:6px"><b class="small">Agrega módulos a tu prueba (opcional)</b><div class="co-extras">${coExtras().map(m=>`<label class="check"><input type="checkbox" data-c="co-extra" value="${m.id}" ${co.extra.includes(m.id)?'checked':''}><span>${m.name} <b class="num">+${money(m.price)}/mes</b><small>${m.desc}</small></span></label>`).join('')}</div></div>`:''}
   <form class="form-grid" id="co-form" data-f="co-next" novalidate>
    ${field('Nombre del negocio',`<input class="input" name="business" value="${v('business')}" required>`,'full')}
    ${field('Tipo de negocio',`<input class="input" name="btype" value="${v('btype')}" placeholder="Panadería, droguería…" list="types-co" required><datalist id="types-co">${['Panadería','Farmacia','Minimercado','Papelería','Ferretería','Tienda de ropa','Licorera','Cafetería','Restaurante'].map(x=>`<option value="${x}">`).join('')}</datalist>`)}
@@ -2648,43 +2664,42 @@ function coRender(){
    ${field('Celular',`<input class="input" name="phone" value="${v('phone')}" inputmode="tel" placeholder="300 123 4567" required>`)}
    ${field('Correo (será tu usuario)',`<input class="input" name="email" type="email" value="${v('email')}" required>`,'full')}
   </form>
-  <div class="co-total"><span>Total a pagar hoy</span><b>${money(coTotal())}</b></div><div id="co-err"></div>`,
-  `<button class="btn" data-a="close-modal">Cancelar</button><button class="btn primary" data-a="co-next">Continuar al pago ${ic('arrow',15)}</button>`,true);
- }else if(co.step===2){
-  openModal(wompiOn('nuevo')?'Paga tu plan':'Paga con Bre-B',`${wompiBtn('nuevo','wompi-new',coTotal())}${breBox(coTotal(),co.ref)}
-  <form class="stack" data-f="co-pay" id="co-pay-form" novalidate>${field('Número de comprobante (opcional)',`<input class="input" name="comp" autocomplete="off" placeholder="Lo encuentras en el recibo de tu banco">`)}</form>
-  <p class="muted small" style="margin:0">Compras el plan ${planById(co.plan).name}${co.extra.length?' + '+co.extra.map(m=>modById(m).name).join(', '):''} · ${co.months===12?'12 meses':'1 mes'}${co.setup?' · con implementación':''}, para <b>${esc(F.business)}</b>.</p><div id="co-err"></div>`,
-  `<button class="btn" data-a="co-back">Atrás</button><button class="btn primary" data-a="submit" data-form="co-pay-form" id="co-paid">${ic('check',16)} Ya pagué</button>`,true);
+  <div class="co-total"><span>Hoy pagas</span><b>$0</b></div>
+  <p class="muted small" style="margin:0">Después de los ${TRIAL_DAYS} días: <b>${money(coMonthly())} al mes</b> o ${money(coMonthly()*ANNUAL_MONTHS)} al año (2 meses gratis). Si al terminar la prueba no pagas, el acceso se pausa y ${TRIAL_DEL_DAYS} días después se borran tus datos; antes te avisamos por correo.</p><div id="co-err"></div>`,
+  `<button class="btn" data-a="close-modal">Cancelar</button><button class="btn primary" data-a="co-next" id="co-go">${ic('gift',16)} Empezar mis ${TRIAL_DAYS} días gratis</button>`,true);
+ }else if(co.step===2){const j=co.res;
+  const p={...welcomeParams({name:j.business},{email:j.email,name:j.owner||''},j.pass),app_url:REAL_URL};window._welcome=welcomeText(p);
+  openModal('¡Tu prueba gratis empezó!',`<div class="banner info">${ic('check')}<div class="grow"><b>${esc(j.business)}</b> ya tiene Natara gratis hasta el <b>${fdate(j.due)}</b>. Guarda estos datos: la contraseña temporal solo se muestra esta vez.</div></div>
+  <div class="receipt"><div class="ln"><span>Entrar en</span><span>${esc(REAL_URL)}</span></div><div class="ln"><span>Usuario</span><b>${esc(j.email)}</b></div><div class="ln"><span>Contraseña temporal</span><b class="mono">${esc(j.pass)}</b></div></div>
+  <p class="muted small" style="margin:0">Al entrar, la app te pide crear tu propia contraseña. Antes de que termine la prueba te escribimos al correo para que pagues y sigas sin perder nada.</p><div id="mail-status"></div>`,
+  `<button class="btn" data-a="copy-welcome">${ic('copy',16)} Copiar datos</button><a class="btn primary" href="${REAL_URL}">Entrar a Natara</a>`);
+  if(window.emailjs){const c=DEFAULT_EMAILJS;window.emailjs.send(c.service,c.template,p,{publicKey:c.key}).then(()=>{const b=$('#mail-status');if(b)b.innerHTML=`<div class="banner info">${ic('mail')}<div class="grow">También te los enviamos a <b>${esc(j.email)}</b>.</div></div>`}).catch(()=>{})}
  }else{
-  openModal('¡Recibimos tu pedido!',`<div class="empty" style="padding:10px 0">${mark(56)}<b style="color:var(--ink);font-size:18px">Gracias, ${esc((F.owner||'').split(' ')[0])}</b><span>Samanat va a confirmar tu pago de <b>${money(coTotal())}</b> con la referencia <b class="mono">${esc(co.ref)}</b>.</span><span>Apenas lo confirmemos, te llega un correo a <b>${esc(F.email)}</b> con tu usuario y una contraseña temporal para entrar.</span></div>`,
+  openModal('¡Recibimos tu solicitud!',`<div class="empty" style="padding:10px 0">${mark(56)}<b style="color:var(--ink);font-size:18px">Gracias, ${esc((F.owner||'').split(' ')[0])}</b><span>En breve creamos tu cuenta de prueba y te llega un correo a <b>${esc(F.email)}</b> con tu usuario y una contraseña temporal.</span><span>Tus ${TRIAL_DAYS} días gratis empiezan cuando la recibas.</span></div>`,
   `<button class="btn primary" data-a="close-modal">Listo</button>`);
  }
 }
-async function coSubmit(comp){
- const F=co.form;const order={id:'o'+uid()+uid(),type:'nuevo',status:'pendiente',at:Date.now(),ref:co.ref,plan:co.plan,mods:co.extra.slice(),months:co.months,setup:!!co.setup,amount:coTotal(),business:F.business.trim(),btype:(F.btype||'').trim(),city:(F.city||'').trim(),phone:fmtPhone(F.phone),owner:F.owner.trim(),email:F.email.trim().toLowerCase(),comprobante:(comp||'').trim().slice(0,60)};
- const err=m=>{$('#co-err').innerHTML=`<div class="banner bad">${ic('alert')}<div class="grow">${m}</div></div>`};
- const b=$('#co-paid');if(b){b.disabled=true;b.textContent='Enviando…'}
- let saved=false;if(window.FB){try{await FB.setDoc(FB.doc(FB.db,'orders',order.id),order);saved=true}catch(e){console.warn('pedido',e)}}
- const p=planById(order.plan);
- const mailed=await notifyAdmin(`Nuevo negocio: ${order.business} pagó ${money(order.amount)} (${order.ref})`,
-`Entró un pago por la compra de Natara desde la demo.
-
-Tipo: CREACIÓN DE NEGOCIO NUEVO
-Valor: ${money(order.amount)}
-Referencia: ${order.ref}
-Comprobante: ${order.comprobante||'(no lo escribió)'}
-
-Negocio: ${order.business} (${order.btype||'-'}, ${order.city||'-'})
-Dueño: ${order.owner}
-Correo: ${order.email}
-Celular: ${order.phone}
-Compra: Plan ${p.name}${order.mods.length?' + '+order.mods.map(m=>modById(m).name).join(', '):''} · ${order.months===12?'12 meses':'1 mes'}${order.setup?' · con implementación asistida':''}
-
-${saved?'Revisa en tu banco que llegó el valor exacto con esa referencia y apruébalo en la consola: Pagos y solicitudes → Aprobar. Al aprobar se crea el negocio y le llega su usuario por correo.':'OJO: el pedido no quedó guardado en la consola. Si el pago llegó, créalo a mano en Clientes → Nuevo cliente con estos datos.'}
-${REAL_URL}`);
+const coBody=()=>{const F=co.form;return {plan:co.plan,mods:co.extra.slice(),business:F.business.trim(),btype:(F.btype||'').trim(),city:(F.city||'').trim(),owner:F.owner.trim(),phone:fmtPhone(F.phone),email:F.email.trim().toLowerCase()}};
+const coSummary=b=>`Negocio: ${b.business} (${b.btype||'-'}, ${b.city||'-'})
+Dueño: ${b.owner}
+Correo: ${b.email}
+Celular: ${b.phone}
+Prueba: Plan ${planById(b.plan).name}${b.mods.length?' + '+b.mods.map(m=>modById(m).name).join(', '):''} · después ${money(coMonthly())} al mes`;
+// Crea la cuenta de prueba en el servidor (worker/index.js) al instante. Si el servidor no está disponible,
+// la solicitud queda en la consola de Samanat (Solicitudes y pagos) para crearla con un toque.
+async function coTrial(btn){
+ const err=m=>{$('#co-err').innerHTML=`<div class="banner bad">${ic('alert')}<div class="grow">${m}</div></div>`;$('#co-err').scrollIntoView?.({block:'nearest'})};
+ const reset=()=>{if(btn&&btn.isConnected){btn.disabled=false;btn.innerHTML=btn.dataset.t}};
+ if(btn){btn.disabled=true;btn.dataset.t=btn.innerHTML;btn.textContent='Creando tu cuenta…'}
+ const body=coBody();let j=null,st=0;
+ if(location.protocol==='https:'){try{const r=await fetch('/api/prueba/iniciar',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});st=r.status;j=await r.json().catch(()=>null)}catch(e){}}
+ if(j&&j.ok&&j.pass){co.step=2;co.res=j;coRender();notifyAdmin(`Nueva prueba gratis: ${body.business}`,`Alguien empezó la prueba gratis de ${TRIAL_DAYS} días desde la demo. Su cuenta ya está creada.\n\n${coSummary(body)}\n\nLa prueba termina el ${fdate(j.due)}.\n${REAL_URL}`);return}
+ if(j&&j.error&&st>=400&&st<500){reset();return err(esc(j.error))}
+ const order={id:'o'+uid()+uid(),type:'nuevo',trial:true,status:'pendiente',at:Date.now(),ref:co.ref,plan:body.plan,mods:body.mods,months:1,setup:false,amount:0,business:body.business,btype:body.btype,city:body.city,phone:body.phone,owner:body.owner,email:body.email,comprobante:''};
+ let saved=false;if(window.FB){try{await FB.setDoc(FB.doc(FB.db,'orders',order.id),order);saved=true}catch(e){console.warn('prueba',e)}}
+ const mailed=await notifyAdmin(`Prueba gratis por crear: ${order.business}`,`Alguien pidió la prueba gratis desde la demo, pero no se pudo crear sola.\n\n${coSummary(body)}\n\n${saved?'Créala en la consola: Solicitudes y pagos → Aprobar. Al aprobar se crea el negocio con 7 días gratis y le llega su usuario por correo.':'OJO: no quedó guardada en la consola. Créala a mano en Clientes → Nuevo cliente.'}\n${REAL_URL}`);
  if(saved||mailed){co.step=3;coRender();return}
- if(b){b.disabled=false;b.textContent='Ya pagué'}
- err(`No pudimos enviar el pedido desde aquí. Escríbenos a <b>${ADMIN_EMAIL}</b> con la referencia <b class="mono">${esc(co.ref)}</b> y el comprobante, y te activamos el mismo día.`)
+ reset();err(`No pudimos crear tu prueba desde aquí. Escríbenos por WhatsApp al <b>${esc(WA_TXT)}</b> y te la activamos el mismo día.`);
 }
 /* =========================================================
    GUÍA DE USO (según plan contratado y permisos)
@@ -2785,7 +2800,8 @@ function guideSections(){
   '¿Quieres algo más? Toca <b>Contratar</b> en el módulo, paga con la llave Bre-B que aparece y toca <b>Ya pagué</b>. Apenas Samanat confirme el pago, el módulo aparece en tu menú.',
   'Para pagar tu cuota toca <b>Pagar mi cuota</b>: eliges 1 o 12 meses, pagas con la llave y tocas <b>Ya pagué</b>. Mientras Samanat revisa, tu cuenta no se bloquea.',
   'En <b>Mensajes</b> te llegan los avisos de Samanat: pagos, novedades y cambios de precio.',
-  'Si la cuota se vence, tienes '+GRACE_DAYS+' días de gracia antes de que se bloquee el acceso. Tus datos nunca se pierden.']});
+  ...(onTrial(t)?['Estás en la <b>prueba gratis</b> hasta el '+fdate(t.due)+'. Paga tu cuota antes de esa fecha y sigues sin interrupciones. Si termina sin pago, el acceso se pausa y '+TRIAL_DEL_DAYS+' días después se borran tus datos (antes te avisamos por correo).']
+   :['Si la cuota se vence, tienes '+GRACE_DAYS+' días de gracia antes de que se bloquee el acceso. Tus datos nunca se pierden.'])]});
  if(own)S_.push({id:'negocio',icon:'store',title:'Mi negocio: datos del recibo y funciones',go:'negocio',steps:['En <b>Mi negocio</b> escribe tu razón social, NIT, dirección, teléfono y régimen. Salen arriba en cada recibo; el dígito de verificación del NIT se calcula solo.','En el pie del recibo puedes poner un mensaje para tus clientes (por ejemplo, tu horario o tus redes).','Ahí mismo enciendes o apagas la <b>caja por categorías</b> (sin costo, en cualquier plan) y, si los tienes en tu plan, <b>Puntos y fidelización</b> y el <b>lector de código de barras</b>.','Si tienes impresora de recibos, enciende <b>Imprimir recibos</b> y toca <b>Configurar impresora</b>: térmica de 58 u 80 mm por USB, Wi-Fi o Bluetooth, o una impresora normal. Puedes imprimir solo al terminar cada venta o con el botón <b>Imprimir</b> del recibo.','El recibo de Natara es un documento de control interno: no es factura electrónica de la DIAN.']});
  if(own&&m('fidelizacion')&&!fidOn())S_.push({id:'puntos-off',icon:'gift',title:'Puntos y fidelización (apagado)',go:'negocio',steps:['Tu plan incluye <b>Puntos y fidelización</b>, pero está apagado: por eso no lo ves en la caja ni en el menú.','Para usarlo entra a <b>Mi negocio</b> y enciende <b>Puntos y fidelización</b>. Lo puedes apagar cuando quieras sin perder los puntos de tus clientes.']});
  if(m('mesas')){S_.push({id:'mesas',icon:'table',title:'Mesas y cuentas divididas',go:'mesas',steps:[
@@ -3218,11 +3234,11 @@ function tenantModal(t){
 function aSolicitudes(){
  const R=S.requests.slice().sort((a,b)=>b.at-a.at);
  const O=(S.orders||[]).filter(o=>o.status==='pendiente').sort((a,b)=>b.at-a.at);const H=(S.orders||[]).filter(o=>o.status!=='pendiente'&&o.status!=='wompi').sort((a,b)=>(b.doneAt||b.at)-(a.doneAt||a.at)).slice(0,10);
- const what=o=>o.type==='modulo'?(o.mod==='implementacion'?'Implementación asistida (pago único)':`Módulo ${reqItem(o.mod)?.name} (primer mes)`):`Plan ${planById(o.plan).name}${(o.mods||[]).length?' + '+o.mods.map(m=>modById(m)?.name).join(', '):''} · ${o.months===12?'12 meses':'1 mes'}${o.setup?' · con implementación':''}`;
+ const what=o=>o.trial?`Prueba gratis de ${TRIAL_DAYS} días · plan ${planById(o.plan).name}${(o.mods||[]).length?' + '+o.mods.map(m=>modById(m)?.name).join(', '):''}`:o.type==='modulo'?(o.mod==='implementacion'?'Implementación asistida (pago único)':`Módulo ${reqItem(o.mod)?.name} (primer mes)`):`Plan ${planById(o.plan).name}${(o.mods||[]).length?' + '+o.mods.map(m=>modById(m)?.name).join(', '):''} · ${o.months===12?'12 meses':'1 mes'}${o.setup?' · con implementación':''}`;
  const who=o=>o.type==='nuevo'?`<b>${esc(o.business)}</b><div class="muted small">${esc(o.owner)} · ${esc(o.email)} · ${esc(o.phone)}</div>`:`<b>${esc(S.tenants.find(x=>x.id===o.tid)?.name||o.business||'')}</b>`;
  return `<div class="page-head"><div><h1>Solicitudes y pagos</h1><p>Pagos con tu llave Bre-B por confirmar, y módulos que tus clientes quieren. Los pagos con Wompi se activan solos y quedan en el historial.</p></div></div>
   <div class="card"><h2>Pagos por confirmar <span class="sub">llave ${esc(payInfo().llave)} · <a href="#" data-a="go" data-v="planes">cambiar</a></span></h2>${O.length?`<div class="hint" style="margin-bottom:12px">${ic('info',15)} Busca en tu banco un pago por el <b>valor exacto</b> con la <b>referencia</b>. Al aprobar una renovación se extiende la cuenta; al aprobar un cliente nuevo se crea el negocio y le llega el correo con su acceso.</div>
-   <div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Quién</th><th>Qué paga</th><th>Referencia</th><th class="r">Valor</th><th></th></tr></thead><tbody>${O.map(o=>`<tr><td style="white-space:nowrap">${fdt(o.at)}</td><td>${o.type==='nuevo'?'<span class="pill ac">Cliente nuevo</span>':o.type==='modulo'?'<span class="pill warn">Módulo</span>':'<span class="pill">Renovación</span>'}</td><td>${who(o)}</td><td class="small">${what(o)}</td><td><span class="mono">${esc(o.ref)}</span>${o.comprobante?`<div class="muted small">Comp. ${esc(o.comprobante)}</div>`:''}${o.pay==='wompi'?`<div><span class="pill ac">Pagado con Wompi</span></div>${o.wnote?`<div class="small" style="color:var(--bad,#b3261e)">${esc(o.wnote)}</div>`:''}`:''}</td><td class="r num"><b>${money(o.amount)}</b>${(()=>{const x=ordExpected(o);return x!=null&&Math.round(x)!==Math.round(o.amount)?`<div><span class="pill bad" title="El valor lo calculó el navegador del cliente. Revisa cuánto llegó a tu cuenta antes de aprobar.">Debería ser ${money(x)}</span></div>`:''})()}</td><td class="r" style="white-space:nowrap"><button class="btn sm" data-a="ord-no" data-id="${o.id}">Rechazar</button> <button class="btn sm primary" data-a="ord-ok" data-id="${o.id}">${ic('check',14)} Aprobar</button></td></tr>`).join('')}</tbody></table></div>`:`<p class="muted small" style="margin:0">No hay pagos pendientes. Cuando un cliente pague su cuota o alguien compre desde la demo, aparece aquí.</p>`}
+   <div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Quién</th><th>Qué paga</th><th>Referencia</th><th class="r">Valor</th><th></th></tr></thead><tbody>${O.map(o=>`<tr><td style="white-space:nowrap">${fdt(o.at)}</td><td>${o.trial?'<span class="pill warn">Prueba gratis</span>':o.type==='nuevo'?'<span class="pill ac">Cliente nuevo</span>':o.type==='modulo'?'<span class="pill warn">Módulo</span>':'<span class="pill">Renovación</span>'}</td><td>${who(o)}</td><td class="small">${what(o)}</td><td><span class="mono">${esc(o.ref)}</span>${o.comprobante?`<div class="muted small">Comp. ${esc(o.comprobante)}</div>`:''}${o.pay==='wompi'?`<div><span class="pill ac">Pagado con Wompi</span></div>${o.wnote?`<div class="small" style="color:var(--bad,#b3261e)">${esc(o.wnote)}</div>`:''}`:''}</td><td class="r num"><b>${money(o.amount)}</b>${(()=>{const x=ordExpected(o);return x!=null&&Math.round(x)!==Math.round(o.amount)?`<div><span class="pill bad" title="El valor lo calculó el navegador del cliente. Revisa cuánto llegó a tu cuenta antes de aprobar.">Debería ser ${money(x)}</span></div>`:''})()}</td><td class="r" style="white-space:nowrap"><button class="btn sm" data-a="ord-no" data-id="${o.id}">Rechazar</button> <button class="btn sm primary" data-a="ord-ok" data-id="${o.id}">${ic('check',14)} Aprobar</button></td></tr>`).join('')}</tbody></table></div>`:`<p class="muted small" style="margin:0">No hay pagos pendientes. Cuando un cliente pague su cuota o alguien compre desde la demo, aparece aquí.</p>`}
    ${H.length?`<details style="margin-top:12px"><summary class="small"><b>Historial de pagos revisados</b></summary><div class="tbl-wrap"><table><tbody>${H.map(o=>`<tr><td class="small">${fdate(o.doneAt||o.at)}</td><td class="small">${o.type==='nuevo'?esc(o.business):esc(S.tenants.find(x=>x.id===o.tid)?.name||'')}</td><td class="mono small">${esc(o.ref)}</td><td class="r num small">${money(o.amount)}</td><td>${o.status==='aprobada'?`<span class="pill good">${o.pay==='wompi'?'Wompi · activado solo':'Aprobado'}</span>`:'<span class="pill bad">Rechazado</span>'}</td></tr>`).join('')}</tbody></table></div></details>`:''}</div>
   <h2 style="font-size:16px;margin-top:4px">Módulos solicitados</h2>
   <div class="card">${R.length?`<div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Negocio</th><th>Módulo</th><th class="r">Valor</th><th>Estado</th><th></th></tr></thead><tbody>${R.map(r=>{const t=S.tenants.find(x=>x.id===r.tid);const m=reqItem(r.mod);return`<tr><td>${fdate(r.at)}</td><td><b>${esc(t?.name)}</b></td><td>${m.name}</td><td class="r num">${money(m.price)}${m.once?' una vez':'/mes'}</td><td>${r.status==='pendiente'?'<span class="pill warn">Pendiente</span>':r.status==='aprobada'?'<span class="pill good">Activado</span>':'<span class="pill">Rechazada</span>'}</td><td class="r" style="white-space:nowrap">${r.status==='pendiente'?`<button class="btn sm" data-a="req-no" data-id="${r.id}">Rechazar</button> <button class="btn sm primary" data-a="req-ok" data-id="${r.id}">Activar</button>`:''}</td></tr>`}).join('')}</tbody></table></div>`:`<div class="empty">${ic('inbox',26)}No hay solicitudes.</div>`}</div>`;
@@ -3337,7 +3353,6 @@ document.addEventListener('click',e=>{
   'ped-take-ok':()=>{closeModal();pedTake(id)},
   'wompi-renov':()=>wompiGo({kind:'renovacion',months:payState.months},el),
   'wompi-mod':()=>wompiGo({kind:'modulo',mod:modState.mod},el),
-  'wompi-new':()=>{const F=co.form;wompiGo({kind:'nuevo',plan:co.plan,mods:co.extra.slice(),months:co.months,setup:!!co.setup,business:F.business,btype:F.btype,city:F.city,owner:F.owner,phone:F.phone,email:F.email},el)},
   'ped-release':()=>{closeModal();pedRelease()},
   'ped-back':()=>{const x=S.pedidos.find(y=>y.id===id);if(!x||!x.open)return;pos.pmot='';
    openModal('Devolver al vendedor',`<p style="margin:0 0 10px">El pedido <b>${pedNo(x)}</b> vuelve al celular de <b>${esc(userName(x.by))}</b> para que lo corrija y lo mande otra vez. Mientras tanto sale de la caja.</p>
@@ -3484,11 +3499,9 @@ document.addEventListener('click',e=>{
   'copy':()=>{navigator.clipboard?.writeText(v).then(()=>toast('Copiado')).catch(()=>toast('Selecciónalo y cópialo a mano','bad'))},
   'co-open':()=>coOpen(v),
   'co-plan':()=>{coCapture();co.plan=v;co.extra=co.extra.filter(m=>!planById(v).mods.includes(m));coRender()},
-  'co-months':()=>{coCapture();co.months=Number(v);coRender()},
-  'co-back':()=>{co.step=1;coRender()},
   'co-next':()=>{coCapture();const F=co.form;const er=m=>{$('#co-err').innerHTML=`<div class="banner bad">${ic('alert')}<div class="grow">${m}</div></div>`};
    if(!(F.business||'').trim())return er('Escribe el nombre de tu negocio.');if(!(F.owner||'').trim())return er('Escribe tu nombre.');if(!phoneOk(F.phone))return er('Revisa el celular: debe tener 10 dígitos, por ejemplo 300 123 4567.');if(!EMAIL_RE.test((F.email||'').trim()))return er('Revisa el correo: debe tener la forma nombre@dominio.com.');
-   co.step=2;coRender()},
+   coTrial($('#co-go'))},
   'ord-ok':()=>{const o=S.orders.find(x=>x.id===id);if(!o)return;
    if(o.type==='modulo'){const t=S.tenants.find(x=>x.id===o.tid);if(!t)return toast('Ese negocio ya no existe','bad');const it=reqItem(o.mod);
     if(o.mod==='implementacion'){t.setupPaid=true;S.messages.push({id:uid(),to:t.id,kind:'aviso',title:'Recibimos tu pago de la implementación',body:`Confirmamos tu pago de ${money(o.amount)} (ref. ${o.ref}). Te escribiremos por WhatsApp para acordar el día. Ten a mano tu lista de productos o fotos del inventario.`,at:Date.now(),readBy:[]})}
@@ -3496,13 +3509,13 @@ document.addEventListener('click',e=>{
     S.payments.push({id:uid(),tid:t.id,amount:o.amount,at:Date.now(),method:o.pay==='wompi'?'Wompi':'Bre-B',concept:o.mod==='implementacion'?'Implementación asistida':`Módulo ${it.name} (primer mes)`,ref:o.ref});
     S.requests.filter(r=>r.tid===t.id&&r.mod===o.mod&&r.status==='pendiente').forEach(r=>r.status='aprobada');
     S.orders=S.orders.filter(x=>x.id!==o.id);S.orders.push({...o,id:'h'+uid(),status:'aprobada',doneAt:Date.now()});save();render();return toast(`${it.name} activado para ${t.name}`)}
-   if(o.type==='renovacion'){const t=S.tenants.find(x=>x.id===o.tid);if(!t)return toast('Ese negocio ya no existe','bad');const d0=new Date(Math.max(t.due,sod(Date.now())));d0.setMonth(d0.getMonth()+(o.months||1));t.due=d0.getTime();t.status='activo';
+   if(o.type==='renovacion'){const t=S.tenants.find(x=>x.id===o.tid);if(!t)return toast('Ese negocio ya no existe','bad');const d0=new Date(Math.max(t.due,sod(Date.now())));d0.setMonth(d0.getMonth()+(o.months||1));t.due=d0.getTime();t.status='activo';t.trial=false;
     S.payments.push({id:uid(),tid:t.id,amount:o.amount,at:Date.now(),method:o.pay==='wompi'?'Wompi':'Bre-B',concept:o.months===12?'Anualidad':'Mensualidad',ref:o.ref});
     S.messages.push({id:uid(),to:t.id,kind:'vencimiento',title:'Recibimos tu pago',body:`Confirmamos tu pago de ${money(o.amount)} (ref. ${o.ref}). Tu cuenta queda activa hasta el ${fdate(t.due)}. ¡Gracias!`,at:Date.now(),readBy:[]});
     S.orders=S.orders.filter(x=>x.id!==o.id);S.orders.push({...o,id:'h'+uid(),status:'aprobada',doneAt:Date.now()});save();render();return toast(`Pago aprobado. ${t.name} queda activo hasta el ${fdate(t.due)}`)}
    const email=o.email.toLowerCase();const er=m=>openModal('No se pudo crear el negocio',`<p style="margin:0">${m}</p>`,`<button class="btn primary" data-a="close-modal">Entendido</button>`);
    if(emailTaken(email))return er(`El correo <b>${esc(email)}</b> ya pertenece a un usuario activo en otro negocio. Escríbele al comprador para que use otro correo.`);
-   const d={name:o.business,type:o.btype||'Negocio',city:o.city||'',phone:o.phone,plan:o.plan,owner:o.owner,setup:o.setup,months:o.months,extra:o.mods||[],amount:o.amount,concept:`Compra desde la demo (${o.months===12?'anual':'mensual'})`,ref:o.ref,orderId:o.id};
+   const d={name:o.business,type:o.btype||'Negocio',city:o.city||'',phone:o.phone,plan:o.plan,owner:o.owner,setup:o.setup,months:o.months,extra:o.mods||[],amount:o.amount,trial:!!o.trial,concept:`Compra desde la demo (${o.months===12?'anual':'mensual'})`,ref:o.ref,orderId:o.id};
    if(REAL)return rTenantNew(d,email,er);
    toast('En la demo, los clientes nuevos se aprueban desde la app real','bad')},
   'ord-no':()=>{const o=S.orders.find(x=>x.id===id);openModal('Rechazar pago',`<p style="margin:0">¿No encontraste el pago de <b>${money(o.amount)}</b> con la referencia <b class="mono">${esc(o.ref)}</b>? ${o.type!=='nuevo'?'Al cliente le llega un mensaje para que lo revise.':'El pedido queda rechazado.'}</p>`,`<button class="btn" data-a="close-modal">Cancelar</button><button class="btn danger" data-a="ord-no-do" data-id="${id}">Rechazar</button>`)},
@@ -3515,7 +3528,7 @@ document.addEventListener('click',e=>{
     <p class="small" style="margin:0">Tu historial de pagos recibidos se conserva para tus cuentas. Si el cliente solo dejó de pagar, mejor apaga su <b>Acceso</b>: así puede volver con sus datos.</p>
     <form class="stack" data-f="tenant-del" id="del-form" novalidate><input type="hidden" name="id" value="${id}">${field(`Para confirmar, escribe el nombre del negocio: <b>${esc(t.name)}</b>`,inp('confirm','','text','autocomplete="off"'))}<div id="del-err"></div></form>`,
     `<button class="btn" data-a="close-modal">Cancelar</button><button class="btn danger" data-a="submit" data-form="del-form">${ic('trash',16)} Eliminar para siempre</button>`)},
-  'pay-reg':()=>{const t=S.tenants.find(x=>x.id===id);const base=Math.max(t.due,sod(Date.now()));const d=new Date(base);d.setMonth(d.getMonth()+1);t.due=d.getTime();t.status='activo';S.payments.push({id:uid(),tid:t.id,amount:fee(t),at:Date.now(),method:'Transferencia'});save();closeModal();render();toast(`Pago registrado. ${t.name} vence el ${fdate(t.due)}`)},
+  'pay-reg':()=>{const t=S.tenants.find(x=>x.id===id);const base=Math.max(t.due,sod(Date.now()));const d=new Date(base);d.setMonth(d.getMonth()+1);t.due=d.getTime();t.status='activo';t.trial=false;S.payments.push({id:uid(),tid:t.id,amount:fee(t),at:Date.now(),method:'Transferencia'});save();closeModal();render();toast(`Pago registrado. ${t.name} vence el ${fdate(t.due)}`)},
   'msg-to':()=>{msgDraft={to:id,kind:'aviso',title:'',body:''};sess.view='mensajes';saveSess();closeModal();render()},
   'req-ok':()=>{const r=S.requests.find(x=>x.id===id);const t=S.tenants.find(x=>x.id===r.tid);if(r.mod==='implementacion'){t.setupPaid=true;r.status='aprobada';S.payments.push({id:uid(),tid:t.id,amount:SETUP.price,at:Date.now(),method:'Transferencia',concept:'Implementación asistida'});S.messages.push({id:uid(),to:t.id,kind:'aviso',title:'Agendamos tu implementación',body:'Te escribiremos por WhatsApp para acordar el día. Ten a mano tu lista de productos o fotos del inventario.',at:Date.now(),readBy:[]});save();render();toast('Implementación aprobada y registrada');return}if(!t.mods.includes(r.mod))t.mods.push(r.mod);r.status='aprobada';S.messages.push({id:uid(),to:t.id,kind:'promo',title:`Activamos ${modById(r.mod).name}`,body:`Ya tienes el módulo ${modById(r.mod).name} en tu menú. Tu cuota mensual queda en ${money(fee(t))}.`,at:Date.now(),readBy:[]});save();render();toast('Módulo activado')},
   'req-no':()=>{S.requests.find(x=>x.id===id).status='rechazada';save();render()},
@@ -3572,7 +3585,6 @@ document.addEventListener('change',e=>{
    const img=new Image();const url=URL.createObjectURL(f);img.onload=()=>{const M=520,k=Math.min(1,M/Math.max(img.width,img.height));const cv=document.createElement('canvas');cv.width=Math.round(img.width*k);cv.height=Math.round(img.height*k);const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);g.drawImage(img,0,0,cv.width,cv.height);URL.revokeObjectURL(url);
     let data=cv.toDataURL('image/png');if(data.length>300000)data=cv.toDataURL('image/jpeg',0.9);if(data.length>700000)return toast('La imagen es muy pesada. Recórtala solo al QR','bad');
     S.config.pay={...payInfo(),qr:data};save();render();pubSync();toast('QR guardado. Tus clientes ya lo ven al pagar')};img.onerror=()=>toast('No pudimos leer esa imagen','bad');img.src=url},
-  'co-setup':()=>{coCapture();co.setup=el.checked;coRender()},
   'pf-kind':()=>{const f=$('#prod-form');const d=Object.fromEntries(new FormData(f).entries());const o={code:d.code,name:d.name,cat:d.cat==='__new'?(d.newcat||''):d.cat,cost:parseMoney(d.cost),price:parseMoney(d.price),stock:Number(d.stock)||0,min:Number(d.min)||0,supplier:d.supplier||'',unit:d.unit,_keep:true};if(el.value==='insumo')pfRecipe=[];f.outerHTML=productForm(o,el.value);const h=document.querySelector('.modal-h h3');if(h)h.textContent=el.value==='insumo'?'Nuevo insumo':'Nuevo producto'},
   'pf-cat':()=>{const w=$('#pf-newcat');if(w){w.hidden=el.value!=='__new';if(!w.hidden)setTimeout(()=>$('#f-newcat')?.focus(),20)}},
   'cat-ren':()=>{const c=S.cats.find(x=>x.id===el.dataset.id);if(!c)return;const name=el.value.trim();if(!name){el.value=c.name;return}if(name===c.name)return;
@@ -3711,7 +3723,6 @@ Vence el: ${fdate(t.due)}
 
 Revisa en tu banco que llegó el valor exacto con esa referencia y apruébalo en la consola: Pagos y solicitudes → Aprobar.
 ${REAL_URL}`)},
-  'co-pay':()=>coSubmit(d.comp),
   'mod-report':()=>{const t=tenant();const it=reqItem(modState.mod);const o={id:`mod_${t.id}_${modState.mod}`,type:'modulo',tid:t.id,mod:modState.mod,business:t.name,plan:t.plan,status:'pendiente',at:Date.now(),ref:modState.ref,months:1,amount:it.price,comprobante:(d.comp||'').trim().slice(0,60)};
    S.orders=S.orders.filter(x=>x.id!==o.id);S.orders.push(o);save();closeModal();render();toast('Listo. Samanat confirma tu pago y activa '+it.name);
    if(REAL)notifyAdmin(`Compra de módulo: ${t.name} pagó ${money(o.amount)} por ${it.name} (${o.ref})`,`Entró un pago por la compra de un módulo.
@@ -3954,9 +3965,9 @@ async function rTenantNew(d,email,er){
  busy('tn-form','Creando…');let pass=genTemp();let uidA,reused;try{({id:uidA,reused}=await authFor(email,pass))}catch(e){busy('tn-form');return er(e.dup?DUP_AUTH:authErr(e))}
  if(reused)pass=null;
  const id='t'+uid();const p=planById(d.plan);const due=new Date();due.setMonth(due.getMonth()+(Number(d.months)||1));
- const t={id,name:d.name.trim(),type:d.type,city:d.city,phone:fmtPhone(d.phone),plan:p.id,mods:[...p.mods,...(d.extra||[]).filter(m=>!p.mods.includes(m))],status:'activo',v2:true,due:sod(due),since:sod(Date.now())};S.tenants.push(t);
+ const t={id,name:d.name.trim(),type:d.type,city:d.city,phone:fmtPhone(d.phone),plan:p.id,mods:[...p.mods,...(d.extra||[]).filter(m=>!p.mods.includes(m))],status:'activo',v2:true,due:d.trial?Date.now()+TRIAL_DAYS*DAY:sod(due),since:sod(Date.now()),...(d.trial?{trial:true,trialAt:Date.now()}:{})};S.tenants.push(t);
  const u={id:uidA,tid:id,name:d.owner.trim(),role:'dueno',email,mustChange:!reused,perms:[],active:true};S.users.push(u);
- if(d.amount){S.payments.push({id:uid(),tid:id,amount:d.amount,at:Date.now(),method:'Bre-B',concept:d.concept||'Compra desde la demo',ref:d.ref||''});if(d.setup)t.setupPaid=true}else{S.payments.push({id:uid(),tid:id,amount:p.price,at:Date.now(),method:'Transferencia',concept:'Mensualidad'});if(d.setup){t.setupPaid=true;S.payments.push({id:uid(),tid:id,amount:SETUP.price,at:Date.now(),method:'Transferencia',concept:'Implementación asistida'})}}
+ if(d.trial){}else if(d.amount){S.payments.push({id:uid(),tid:id,amount:d.amount,at:Date.now(),method:'Bre-B',concept:d.concept||'Compra desde la demo',ref:d.ref||''});if(d.setup)t.setupPaid=true}else{S.payments.push({id:uid(),tid:id,amount:p.price,at:Date.now(),method:'Transferencia',concept:'Mensualidad'});if(d.setup){t.setupPaid=true;S.payments.push({id:uid(),tid:id,amount:SETUP.price,at:Date.now(),method:'Transferencia',concept:'Implementación asistida'})}}
  S.messages.push({id:uid(),to:id,kind:'aviso',title:`Bienvenido a Natara, ${u.name.split(' ')[0]}`,body:'Tu cuenta está lista. Empieza cargando tu inventario desde Excel o creando tus productos.',at:Date.now(),readBy:[]});
  if(d.orderId){const o=S.orders.find(x=>x.id===d.orderId);if(o){o.status='aprobada';o.tid=id;o.doneAt=Date.now()}}
  save();render();

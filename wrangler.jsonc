@@ -1,6 +1,6 @@
 // Publicación en Cloudflare (Worker con archivos estáticos).
 // Cada push a main publica la carpeta docs/ (la genera tools/build.py) en https://natara.com.co/
-// y el servidor de pagos con Wompi (worker/index.js) en https://natara.com.co/api/…
+// y el servidor de pagos con Wompi y de la prueba gratis (worker/index.js) en https://natara.com.co/api/…
 {
   "name": "natara-app",
   "main": "worker/index.js",
@@ -10,5 +10,7 @@
     "binding": "ASSETS",
     "run_worker_first": ["/api/*"]
   },
+  // Todos los días a las 8:00 a. m. de Colombia (13:00 UTC): avisos y borrado de pruebas gratis vencidas
+  "triggers": { "crons": ["0 13 * * *"] },
   "observability": { "enabled": true }
 }

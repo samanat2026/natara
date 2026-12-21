@@ -5,6 +5,8 @@
 //   POST /api/wompi/iniciar  → crea el pedido de pago con el precio calculado AQUÍ y devuelve el enlace de Wompi
 //   POST /api/wompi/evento   → aviso de Wompi (webhook). Se valida la firma y, si el pago quedó aprobado, se activa solo
 //   GET  /api/wompi/estado   → al volver de Wompi: consulta la transacción y la procesa si el aviso no ha llegado
+//   POST /api/prueba/iniciar → prueba gratis de 7 días: crea el negocio y el usuario al instante, sin pagar
+//   (cron diario)            → revisa las pruebas: avisa por correo y borra los datos 3 días después si no pagaron
 //
 // Secretos (Cloudflare → natara-app → Settings → Variables and Secrets):
 //   WOMPI_PUBLIC_KEY   llave pública (pub_test_… para pruebas, pub_prod_… para cobrar de verdad)
@@ -12,6 +14,10 @@
 //   WOMPI_EVENTS       secreto de eventos
 //   FB_SA              JSON completo de la cuenta de servicio de Firebase (la misma de GitHub)
 // Sin esos cuatro, Wompi queda apagado y la app solo muestra Bre-B.
+// La prueba gratis solo necesita FB_SA. Para los correos de aviso y el borrado automático:
+//   EMAILJS_PRIVATE    llave privada de EmailJS (Account → API keys), con "Allow EmailJS API for non-browser applications"
+//   EMAILJS_AVISO      id de la plantilla de avisos (To Email: {{to_email}}, Subject: {{subject}}, Content: {{message}})
+// Sin esos dos no sale ningún aviso y, por lo tanto, NUNCA se borra nada (primero tiene que llegar el aviso).
 import CAT from './catalogo.json';
 
 const PROJECT = 'natara-96555';
@@ -29,6 +35,7 @@ export default {
         if (url.pathname === '/api/wompi/iniciar' && req.method === 'POST') return await iniciar(req, env);
         if (url.pathname === '/api/wompi/evento' && req.method === 'POST') return await evento(req, env);
         if (url.pathname === '/api/wompi/estado' && req.method === 'GET') return await estado(url, req, env);
+        if (url.pathname === '/api/prueba/iniciar' && req.method === 'POST') return await prueba(req, env);
         return json({ error: 'No existe' }, 404);
       } catch (e) {
         if (e instanceof Fail) return json({ error: e.message }, e.status);
@@ -37,6 +44,10 @@ export default {
       }
     }
     return env.ASSETS.fetch(req);
+  },
+  // Cron diario (wrangler.jsonc → triggers): avisos y borrado de pruebas gratis vencidas
+  async scheduled(ev, env, ctx) {
+    ctx.waitUntil(barrido(env).then(r => console.log('barrido', JSON.stringify(r))).catch(e => console.error('barrido', e && e.stack || e)));
   }
 };
 
@@ -73,22 +84,22 @@ function priceAt(cfg, kind, id, at = Date.now()) {
 function fee(cfg, t) { const p = planById(t.plan) || PLANS[0]; const extra = (t.mods || []).filter(m => !p.mods.includes(m)); return priceAt(cfg, 'plan', p.id) + extra.reduce((s, m) => s + (priceAt(cfg, 'mod', m) || 0), 0) }
 
 /* ---------------- Firestore con la cuenta de servicio ---------------- */
-let tokenCache = null;
-async function gToken(env) {
-  if (tokenCache && tokenCache.exp > Date.now() + 60000) return tokenCache.tok;
+const tokenCache = {};
+async function gToken(env, scope = 'https://www.googleapis.com/auth/datastore') {
+  const c = tokenCache[scope]; if (c && c.exp > Date.now() + 60000) return c.tok;
   const sa = JSON.parse(env.FB_SA);
   const now = Math.floor(Date.now() / 1000);
   const b64 = o => btoa(typeof o === 'string' ? o : JSON.stringify(o)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
   const head = b64({ alg: 'RS256', typ: 'JWT' });
-  const body = b64({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/datastore', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 });
+  const body = b64({ iss: sa.client_email, scope, aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 });
   const pem = sa.private_key.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
   const key = await crypto.subtle.importKey('pkcs8', Uint8Array.from(atob(pem), c => c.charCodeAt(0)), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
   const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, enc.encode(head + '.' + body));
   const jwt = head + '.' + body + '.' + btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
   const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=' + jwt });
   const j = await r.json(); if (!j.access_token) throw new Error('token ' + JSON.stringify(j).slice(0, 200));
-  tokenCache = { tok: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
-  return tokenCache.tok;
+  tokenCache[scope] = { tok: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
+  return j.access_token;
 }
 function toV(v) {
   if (v === null || v === undefined) return { nullValue: null };
@@ -113,11 +124,13 @@ async function fsGet(env, path) {
   if (r.status === 404) return null; if (!r.ok) throw new Error('get ' + path + ' ' + r.status);
   const d = await r.json(); return { data: fromF(d.fields), updateTime: d.updateTime };
 }
-async function fsQuery(env, coll, field, value, limit = 1) {
+async function fsQuery(env, coll, field, value, limit = 1) { return (await fsQueryDocs(env, coll, field, value, limit)).map(d => d.data) }
+// Igual, pero con la ruta y la versión de cada documento (para editarlo o borrarlo)
+async function fsQueryDocs(env, coll, field, value, limit = 1) {
   const r = await fetch(`${FS}:runQuery`, { method: 'POST', headers: { authorization: 'Bearer ' + await gToken(env), 'content-type': 'application/json' },
     body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], where: { fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: toV(value) } }, limit } }) });
   if (!r.ok) throw new Error('query ' + r.status);
-  return (await r.json()).filter(x => x.document).map(x => fromF(x.document.fields));
+  return (await r.json()).filter(x => x.document).map(x => ({ path: x.document.name.split('/documents/')[1], data: fromF(x.document.fields), updateTime: x.document.updateTime }));
 }
 // Escrituras atómicas: todo o nada. pre = {path: updateTime} exige que el documento no haya cambiado.
 const docName = p => `projects/${PROJECT}/databases/(default)/documents/${p}`;
@@ -135,6 +148,11 @@ async function uidFromIdToken(idToken) {
   const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${API_KEY}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ idToken }) });
   if (!r.ok) throw new Fail('Tu sesión venció. Vuelve a entrar e intenta de nuevo.', 401);
   const j = await r.json(); return j.users && j.users[0] && j.users[0].localId;
+}
+async function authDelete(env, uids) {
+  if (!uids.length) return;
+  const r = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:batchDelete`, { method: 'POST', headers: { authorization: 'Bearer ' + await gToken(env, 'https://www.googleapis.com/auth/cloud-platform'), 'content-type': 'application/json' }, body: JSON.stringify({ localIds: uids, force: true }) });
+  if (!r.ok) throw new Error('authDelete ' + r.status + ' ' + (await r.text()).slice(0, 200));
 }
 async function signUp(email, password) {
   const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${API_KEY}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: false }) });
@@ -270,7 +288,7 @@ async function activar(env, o, ut, tx) {
     const tg = await fsGet(env, 'tenants/' + o.tid); if (!tg) throw new Error('sin negocio');
     const t = tg.data; const due = addMonths(Math.max(t.due || 0, sod(now)), o.months || 1);
     const ok = await fsCommit(env, [
-      wMerge('tenants/' + o.tid, { due, status: 'activo' }, tg.updateTime),
+      wMerge('tenants/' + o.tid, { due, status: 'activo', trial: false }, tg.updateTime),
       wSet('payments/' + pid, { ...pay, tid: o.tid, concept: o.months === 12 ? 'Anualidad' : 'Mensualidad' }),
       wSet('messages/' + mid, { id: mid, to: o.tid, kind: 'vencimiento', title: 'Recibimos tu pago', body: `Confirmamos tu pago de ${money(o.amount)} con Wompi (ref. ${o.ref}). Tu cuenta queda activa hasta el ${fdate(due)}. ¡Gracias!`, at: now, readBy: [] }),
       wMerge('orders/' + o.id, done, ut)]);
@@ -311,4 +329,143 @@ async function activar(env, o, ut, tx) {
     wMerge('orders/' + o.id, { ...done, tid }, ut)]);
   if (!ok) throw new Error('conflicto');
   return { order: { ...o, ...done, tid }, status: 'APPROVED' };
+}
+
+/* =====================================================================
+   PRUEBA GRATIS DE 7 DÍAS
+   - Al contratar desde la demo se crea el negocio y el usuario al instante, sin pagar (trial: true).
+   - Al terminar los 7 días la cuenta se bloquea hasta que paguen (sin días de gracia).
+   - Si 3 días después siguen sin pagar, se borran todos sus datos, pero SOLO si antes les llegó el aviso por correo.
+   - Un correo y un celular solo pueden usar la prueba una vez (trials/…), aunque después se borren los datos.
+   ===================================================================== */
+const TRIAL_DAYS = 7, TRIAL_DELETE_DAYS = 3, TRIALS_PER_IP_DAY = 3;
+const WA = '314 661 9135', ADMIN = 'samanat2026@gmail.com';
+const mailOn = env => !!(env.EMAILJS_PRIVATE && env.EMAILJS_AVISO);
+const fmtPhone = d => d.length === 10 ? `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}` : d;
+
+async function prueba(req, env) {
+  if (!env.FB_SA) throw new Fail('La prueba gratis no está disponible en este momento.', 503);
+  let b; try { b = await req.json() } catch { throw new Fail('Datos inválidos') }
+  const p = planById(b.plan); if (!p) throw new Fail('Elige un plan.');
+  const email = str(b.email, 120).toLowerCase(), owner = str(b.owner, 120), business = str(b.business, 120);
+  const ph = str(b.phone, 30).replace(/\D/g, '').replace(/^57(?=3\d{9}$)/, '');
+  if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) throw new Fail('Revisa el correo.');
+  if (!business || !owner) throw new Fail('Completa el nombre del negocio y tu nombre.');
+  if (ph.length !== 10) throw new Fail('Revisa el celular: debe tener 10 dígitos.');
+  const extra = [...new Set((Array.isArray(b.mods) ? b.mods : []).map(m => str(m, 40)))].filter(m => modById(m) && !p.mods.includes(m) && m !== 'lector');
+  const now = Date.now(), today = sod(now);
+  // Límite por conexión, para que nadie llene la base de pruebas falsas
+  const ip = req.headers.get('cf-connecting-ip') || '';
+  const ipKey = 'trial_ip/' + (await sha256('ip:' + ip)).slice(0, 40);
+  const eKey = 'trials/e_' + await sha256('e:' + email), pKey = 'trials/p_' + await sha256('p:' + ph);
+  const [ipDoc, eDoc, pDoc, users] = await Promise.all([fsGet(env, ipKey), fsGet(env, eKey), fsGet(env, pKey), fsQuery(env, 'users', 'email', email, 5)]);
+  const n = ipDoc && ipDoc.data.day === today ? ipDoc.data.n || 0 : 0;
+  if (ip && n >= TRIALS_PER_IP_DAY) throw new Fail(`Ya se crearon varias pruebas desde esta conexión hoy. Escríbenos por WhatsApp al ${WA} y te ayudamos.`, 429);
+  if (users.some(u => u.active !== false && !u.archived)) throw new Fail('Ese correo ya tiene una cuenta en Natara. Entra con él o usa otro correo.', 409);
+  if (eDoc || pDoc) throw new Fail(`Ese ${eDoc ? 'correo' : 'celular'} ya usó la prueba gratis. Para seguir con Natara escríbenos por WhatsApp al ${WA}.`, 409);
+  const pass = genTemp();
+  const uid = await signUp(email, pass);
+  if (!uid) throw new Fail('Ese correo ya tiene una cuenta en Natara. Entra con él o usa otro correo.', 409);
+  const tid = 't' + rand(10), mid = 'm' + rand(10), due = now + TRIAL_DAYS * DAY;
+  const t = { id: tid, name: business, type: str(b.btype, 60) || 'Negocio', city: str(b.city, 60), phone: fmtPhone(ph), plan: p.id, mods: [...p.mods, ...extra], status: 'activo', v2: true, due, since: today, trial: true, trialAt: now };
+  const u = { id: uid, tid, name: owner, role: 'dueno', email, mustChange: true, perms: [], active: true };
+  let ok = false;
+  try {
+    ok = await fsCommit(env, [
+      wSet('tenants/' + tid, t, false),
+      wSet('users/' + uid, u, false),
+      wSet('messages/' + mid, { id: mid, to: tid, kind: 'aviso', title: `Bienvenido a Natara, ${owner.split(' ')[0]}`, body: `Tu prueba gratis de ${TRIAL_DAYS} días va hasta el ${fdate(due)}. Empieza cargando tu inventario desde Excel o creando tus productos. Para seguir después, toca Pagar mi cuota en Mi plan.`, at: now, readBy: [] }),
+      wSet(eKey, { at: now, tid }, false),
+      wSet(pKey, { at: now, tid }, false),
+      wSet(ipKey, { day: today, n: n + 1 })]);
+  } catch (e) { await authDelete(env, [uid]).catch(() => {}); throw e }
+  if (!ok) { await authDelete(env, [uid]).catch(() => {}); throw new Fail('Ese correo o celular ya usó la prueba gratis.', 409) }
+  return json({ ok: true, email, pass, business, owner, due, tid });
+}
+
+async function sendMail(env, cfg, to, toName, subject, message) {
+  const c = { service: 'service_3bmy9mk', key: 'JKLQXaLvFb22L5iDo', ...(cfg.emailjs || {}) };
+  const r = await fetch('https://api.emailjs.com/api/v1.0/email/send', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ service_id: c.service, template_id: env.EMAILJS_AVISO, user_id: c.key, accessToken: env.EMAILJS_PRIVATE, template_params: { to_email: to, to_name: toName, subject, message, from_name: 'Samanat' } }) });
+  if (!r.ok) throw new Error('emailjs ' + r.status + ' ' + (await r.text()).slice(0, 200));
+}
+
+async function barrido(env) {
+  if (!env.FB_SA) return { skip: 'falta FB_SA' };
+  const cfg = (await fsGet(env, 'config/global'))?.data || {};
+  const list = await fsQueryDocs(env, 'tenants', 'trial', true, 500);
+  const out = [];
+  for (const d of list) {
+    try { out.push({ tid: d.data.id, r: await revisarPrueba(env, cfg, d) }) }
+    catch (e) { console.error('prueba', d.data.id, e && e.stack || e); out.push({ tid: d.data.id, r: 'error' }) }
+  }
+  return out;
+}
+
+async function revisarPrueba(env, cfg, d) {
+  const t = d.data, now = Date.now(), tid = t.id || d.path.split('/')[1];
+  if (t.status !== 'activo') return 'suspendido por Samanat';
+  // Si reportó un pago con Bre-B, Samanat lo revisa: no se avisa ni se borra
+  const pend = (await fsGet(env, 'orders/pend_' + tid))?.data;
+  if (pend && pend.status === 'pendiente') return 'pago reportado';
+  const owner = (await fsQuery(env, 'users', 'tid', tid, 20)).find(u => u.role === 'dueno' && u.active !== false && !u.archived);
+  const del = t.due + TRIAL_DELETE_DAYS * DAY;
+  const mark = async (k) => { await fsCommit(env, [wMerge('tenants/' + tid, { [k]: Date.now() })]) };
+  const mail = async (k, subject, body) => {
+    if (!mailOn(env)) return 'sin correo configurado';
+    if (!owner || !owner.email) return 'sin dueño';
+    const first = (owner.name || '').split(' ')[0] || '';
+    await sendMail(env, cfg, owner.email, first, subject, `Hola ${first},\n\n${body}\n\nCualquier duda, escríbenos por WhatsApp al ${WA} o responde este correo.\n\nEquipo Samanat · Cuentas claras, negocio sano`);
+    await mark(k); return 'aviso ' + k;
+  };
+  const cuota = `${money(fee(cfg, t))} al mes, o ${money(fee(cfg, t) * CAT.annual)} al año (2 meses gratis)`;
+  const pagar = `Entra a ${SITE} con tu correo, toca Pagar mi cuota y paga ${cuota}. Se activa apenas se confirme el pago y no pierdes nada de lo que ya hiciste.`;
+  if (now < t.due) {
+    if (now >= t.due - 2 * DAY && !t.tm1) return mail('tm1', `Tu prueba de Natara termina el ${fdate(t.due)}`,
+      `tu prueba gratis de Natara para ${t.name} termina el ${fdate(t.due)}.\n\nPara seguir usándola sin interrupciones: ${pagar}`);
+    return 'en prueba';
+  }
+  if (!t.tm2) return mail('tm2', 'Tu prueba gratis de Natara terminó',
+    `tu prueba gratis de Natara para ${t.name} terminó el ${fdate(t.due)} y el acceso quedó en pausa.\n\nTus datos siguen guardados hasta el ${fdate(del)}. Si para esa fecha no recibimos tu pago, borraremos tu cuenta y todos los datos de ${t.name} (productos, inventario, ventas y caja), y no se podrán recuperar.\n\nPara seguir: ${pagar}`);
+  if (!t.tm3) {
+    if (now >= del - DAY && now - t.tm2 >= DAY) return mail('tm3', `Último aviso: mañana borramos los datos de ${t.name}`,
+      `este es el último aviso: tu prueba gratis de Natara terminó el ${fdate(t.due)} y no hemos recibido tu pago.\n\nA partir del ${fdate(del)} borraremos tu cuenta y todos los datos de ${t.name}. Si quieres conservarlos: ${pagar}`);
+    return 'esperando último aviso';
+  }
+  // Borrar solo si ya pasaron los 3 días y llegaron los dos avisos con tiempo
+  if (now >= del && now - t.tm2 >= 2 * DAY && now - t.tm3 >= 12 * 3600000) {
+    await borrarNegocio(env, tid);
+    if (mailOn(env)) await sendMail(env, cfg, ADMIN, 'Samanat', `Prueba borrada: ${t.name}`,
+      `Borramos la prueba gratis de ${t.name} (${t.type || '-'}, ${t.city || '-'}) porque no pagó.\n\nDueño: ${owner ? owner.name + ' · ' + owner.email : '-'}\nCelular: ${t.phone || '-'}\nPlan que probó: ${(planById(t.plan) || {}).name || t.plan}\nInició: ${fdate(t.trialAt || t.since)} · terminó: ${fdate(t.due)}`).catch(e => console.warn('aviso admin', e));
+    return 'borrado';
+  }
+  return 'esperando borrado';
+}
+
+// Borra el negocio y todo lo suyo: subcolecciones, usuarios (y sus cuentas de acceso), mensajes, solicitudes y actividad.
+// Los pagos y pedidos se conservan para las cuentas de Samanat (igual que al eliminar un cliente desde la consola).
+async function borrarNegocio(env, tid) {
+  const base = 'tenants/' + tid;
+  const h = async () => ({ authorization: 'Bearer ' + await gToken(env), 'content-type': 'application/json' });
+  const colls = []; let tok = '';
+  do {
+    const r = await fetch(`${FS}/${base}:listCollectionIds`, { method: 'POST', headers: await h(), body: JSON.stringify({ pageSize: 100, ...(tok ? { pageToken: tok } : {}) }) });
+    if (!r.ok) throw new Error('listCollectionIds ' + r.status);
+    const j = await r.json(); colls.push(...(j.collectionIds || [])); tok = j.nextPageToken || '';
+  } while (tok);
+  const delAll = async names => { for (let i = 0; i < names.length; i += 400) await fsCommit(env, names.slice(i, i + 400).map(n => ({ delete: docName(n) }))) };
+  for (const c of colls) {
+    for (let k = 0; k < 500; k++) {
+      const r = await fetch(`${FS}/${base}/${c}?pageSize=300`, { headers: await h() });
+      if (!r.ok) throw new Error('list ' + c + ' ' + r.status);
+      const docs = ((await r.json()).documents || []).map(x => x.name.split('/documents/')[1]);
+      if (!docs.length) break; await delAll(docs);
+    }
+  }
+  const where = async (coll, field) => { for (let k = 0; k < 500; k++) { const docs = await fsQueryDocs(env, coll, field, tid, 300); if (!docs.length) break; await delAll(docs.map(x => x.path)) } };
+  await where('messages', 'to'); await where('requests', 'tid'); await where('activity', 'tid');
+  const users = await fsQueryDocs(env, 'users', 'tid', tid, 300);
+  const uids = users.map(x => x.path.split('/')[1]);
+  await delAll([...users.map(x => x.path), ...uids.map(u => 'presence/' + u), 'stats/' + tid, base]);
+  await authDelete(env, uids);
 }

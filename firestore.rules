@@ -21,10 +21,15 @@ service cloud.firestore {
     function active() { return hasProfile() && profile().active == true && profile().get('archived', false) != true; }
     function inTenant(tid) { return active() && profile().tid == tid; }
     function isOwnerOf(tid) { return inTenant(tid) && profile().role == 'dueno'; }
-    // Activo = no suspendido y sin pasar 3 días de gracia después del vencimiento (259200000 ms)
+    // Activo = no suspendido y sin pasar 3 días de gracia después del vencimiento (259200000 ms).
+    // La prueba gratis (trial) no tiene días de gracia: se bloquea apenas termina, hasta que paguen.
     function tenantActive(tid) {
       let t = get(/databases/$(database)/documents/tenants/$(tid)).data;
-      return t.status == 'activo' && (t.due + 259200000 > request.time.toMillis() || payReported(tid));
+      let trial = t.get('trial', false) == true;
+      return t.status == 'activo'
+        && ((trial && t.due > request.time.toMillis())
+            || (!trial && t.due + 259200000 > request.time.toMillis())
+            || payReported(tid));
     }
     // Si el dueño reportó un pago, la cuenta sigue activa 7 días (604800000 ms) mientras Samanat lo revisa,
     // pero nunca más de 10 días después del vencimiento (3 de gracia + 7 de revisión = 864000000 ms),
@@ -109,7 +114,7 @@ service cloud.firestore {
     // si estas reglas están publicadas lo deja pedir; con reglas viejas sale "sin permiso".
     // Cada vez que cambien las reglas, cambia la fecha aquí y en diagnostico/index.html (RULES_VER).
     match /rulesver/{v} {
-      allow get: if v == '2026-12-04b';
+      allow get: if v == '2026-12-21';
     }
 
     // Configuración general: precios, contacto, EmailJS
@@ -184,12 +189,14 @@ service cloud.firestore {
     // Pagos con llave Bre-B: renovaciones (pend_<negocio>) y compras desde la demo
     match /orders/{id} {
       allow read: if isAdmin() || (active() && resource.data.get('tid', '') == profile().tid);
-      // Cualquiera puede pedir un plan desde la demo (queda pendiente hasta que Samanat apruebe)
+      // Cualquiera puede pedir un plan desde la demo (queda pendiente hasta que Samanat apruebe).
+      // trial: true = pidió la prueba gratis y el servidor no estaba disponible (Samanat la crea con un toque)
       allow create: if isAdmin()
         || (request.resource.data.type == 'nuevo'
             && request.resource.data.status == 'pendiente'
             && !id.matches('pend_.*')
-            && request.resource.data.keys().hasOnly(['id','type','status','at','ref','plan','mods','months','setup','amount','business','btype','city','phone','owner','email','comprobante'])
+            && request.resource.data.keys().hasOnly(['id','type','status','at','ref','plan','mods','months','setup','amount','business','btype','city','phone','owner','email','comprobante','trial'])
+            && request.resource.data.get('trial', false) is bool
             && request.resource.data.plan in ['basico','pro','total','restaurante']
             && request.resource.data.months in [1, 12]
             && request.resource.data.amount is number
